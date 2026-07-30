@@ -47,4 +47,4 @@ docker run --rm --entrypoint sh "${runtime_image}" -ec '
 '
 
 docker run --rm --entrypoint sh "${builder_image}" -ec \
-  "test \"\$(python --version)\" = \"Python ${PYTHON_VERSION}\"; test \"\$(uv --version)\" = \"uv ${UV_VERSION}\""
+  "test \"\$(python --version)\" = \"Python ${PYTHON_VERSION}\"; python -c \"import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'\"; uv --version"

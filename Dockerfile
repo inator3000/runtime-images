@@ -70,4 +70,5 @@ LABEL org.opencontainers.image.title="inator3000 Python builder" \
 
 RUN set -eu; \
     python -m pip install --disable-pip-version-check --no-cache-dir "uv==${UV_VERSION}"; \
-    test "$(uv --version)" = "uv ${UV_VERSION}"
+    python -c "import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'"; \
+    uv --version
