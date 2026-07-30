@@ -8,8 +8,15 @@ Shared, digest-pinned Python images for the inator3000 fleet:
 
 `versions.json` is the single release manifest. A release is published only from
 the matching immutable tag (`python-<python-version>-r<revision>`). Consumers
-must pin the registry digest, never the mutable tag.
+must authenticate to the private registry and pin the registry digest, never
+the mutable tag. Publication is serialized and can resume only when an existing
+tag resolves to the exact image that passed the same commit's gates.
 
 The base OpenVEX and source-hash evidence describe CPython remediation. Final
 application images are still scanned independently by `ci-kit`; application
 dependencies and app-specific exceptions do not belong here.
+
+Both targets carry digest-bound BuildKit provenance and SBOM attestations. The
+runtime also embeds read-only backport evidence, removes `pip`/`ensurepip`, and
+defaults to UID/GID `10001`. The builder installs only the exact `uv` wheel
+allowed by the manifest's SHA-256.

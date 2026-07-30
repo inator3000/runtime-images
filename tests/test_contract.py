@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-import re
+import runpy
 import unittest
 from pathlib import Path
 
@@ -16,6 +16,10 @@ class RuntimeImageContractTests(unittest.TestCase):
         resolved = values(load())
         self.assertEqual(resolved["PYTHON_VERSION"], "3.14.6")
         self.assertEqual(resolved["UV_VERSION"], "0.11.32")
+        self.assertEqual(
+            resolved["UV_SHA256"],
+            "3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4",
+        )
         self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r1")
         self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r1")
         self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r1")
@@ -28,13 +32,28 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("python -m pip --version", runtime)
         self.assertNotIn("pip install", runtime)
         self.assertIn('USER 10001:10001', runtime)
-        self.assertIn('"uv==${UV_VERSION}"', builder)
+        self.assertIn("printf 'uv==%s --hash=sha256:%s", builder)
         self.assertNotIn(":latest", dockerfile)
         self.assertRegex(dockerfile, r"python:3\.14\.6-slim@sha256:[0-9a-f]{64}")
+        self.assertRegex(
+            dockerfile.splitlines()[0],
+            r"^# syntax=docker/dockerfile:1@sha256:[0-9a-f]{64}$",
+        )
+        self.assertIn("--require-hashes", builder)
+        self.assertIn('ARG UV_SHA256', builder)
 
     def test_security_evidence_and_vex_cover_exact_backports(self) -> None:
         evidence = json.loads((ROOT / "security/evidence.json").read_text())
         vex = json.loads((ROOT / "security/openvex.json").read_text())
+        manifest = json.loads((ROOT / "versions.json").read_text())
+        html_patch = runpy.run_path(
+            ROOT / "patches/apply_cpython_html_parser_patch.py",
+            run_name="contract_html_patch",
+        )
+        tar_patch = runpy.run_path(
+            ROOT / "patches/apply_cpython_tarfile_patches.py",
+            run_name="contract_tar_patch",
+        )
         expected = {"CVE-2026-15308", "CVE-2026-11940", "CVE-2026-11972"}
         self.assertEqual(
             {item["vulnerability"] for item in evidence["backports"]},
@@ -48,6 +67,40 @@ class RuntimeImageContractTests(unittest.TestCase):
             self.assertRegex(item["upstreamCommit"], r"^[0-9a-f]{40}$")
             self.assertRegex(item["originalSha256"], r"^[0-9a-f]{64}$")
             self.assertRegex(item["patchedSha256"], r"^[0-9a-f]{64}$")
+        evidence_by_cve = {
+            item["vulnerability"]: item for item in evidence["backports"]
+        }
+        self.assertEqual(
+            evidence_by_cve["CVE-2026-15308"]["upstreamCommit"],
+            html_patch["UPSTREAM_COMMIT"],
+        )
+        self.assertEqual(
+            evidence_by_cve["CVE-2026-15308"]["originalSha256"],
+            html_patch["ORIGINAL_SHA256"],
+        )
+        self.assertEqual(
+            evidence_by_cve["CVE-2026-15308"]["patchedSha256"],
+            html_patch["PATCHED_SHA256"],
+        )
+        for cve, commit in tar_patch["UPSTREAM_COMMITS"].items():
+            self.assertEqual(evidence_by_cve[cve]["upstreamCommit"], commit)
+            self.assertEqual(
+                evidence_by_cve[cve]["originalSha256"],
+                tar_patch["ORIGINAL_SHA256"],
+            )
+            self.assertEqual(
+                evidence_by_cve[cve]["patchedSha256"],
+                tar_patch["PATCHED_SHA256"],
+            )
+        self.assertEqual(evidence["python"], {
+            "version": manifest["python"]["version"],
+            "upstreamImage": manifest["python"]["image"],
+        })
+        self.assertEqual(evidence["uv"]["version"], manifest["uv"]["version"])
+        self.assertEqual(
+            evidence["uv"]["artifactSha256"],
+            manifest["uv"]["sha256"],
+        )
         for statement in vex["statements"]:
             self.assertEqual(statement["status"], "fixed")
             self.assertEqual(
@@ -59,12 +112,26 @@ class RuntimeImageContractTests(unittest.TestCase):
         workflow = (ROOT / ".gitea/workflows/publish.yml").read_text()
         self.assertIn('tags:', workflow)
         self.assertIn('"python-*"', workflow)
+        self.assertNotIn("pull_request:", workflow)
+        self.assertNotIn("packages: write", workflow)
+        self.assertIn("concurrency:", workflow)
         self.assertIn("scripts/manifest.py release-tag", workflow)
         self.assertIn("scripts/publish_image.sh", workflow)
+        self.assertIn("--provenance=mode=max", workflow)
+        self.assertIn("--sbom=true", workflow)
+        self.assertIn("preflight >/dev/null", workflow)
         self.assertNotIn(":latest", workflow)
         self.assertNotRegex(workflow, r"actions/checkout@")
         self.assertIn("GIT_ASKPASS", workflow)
         self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
+
+    def test_publication_is_idempotent_only_for_the_same_tested_image(self) -> None:
+        publisher = (ROOT / "scripts/publish_image.sh").read_text()
+        self.assertIn("preflight|publish", publisher)
+        self.assertIn('case "${status}"', publisher)
+        self.assertIn('docker pull "${digest_image}"', publisher)
+        self.assertIn('[ "${digest_id}" = "${source_id}" ]', publisher)
+        self.assertIn("published digest does not match the tested local image", publisher)
 
 
 if __name__ == "__main__":

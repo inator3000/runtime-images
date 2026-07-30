@@ -6,14 +6,14 @@ on:
       - main
     tags:
       - "python-*"
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: runtime-images-${{ gitea.ref }}
+  cancel-in-progress: false
 
 jobs:
   images:
@@ -67,8 +67,18 @@ jobs:
           git -C "${source_root}" checkout --detach "${GITHUB_SHA}"
 
           ci_kit_revision="$(
-            python3 "${source_root}/scripts/manifest.py" shell \
-              | sed -n 's/^CI_KIT_REVISION=//p'
+            python3 - "${source_root}/versions.json" <<'PY'
+          import json
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              document = json.load(source)
+          revision = document.get("ciKit", {}).get("revision", "")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision):
+              raise SystemExit("ciKit.revision must be a full commit SHA")
+          print(revision)
+          PY
           )"
           test -n "${ci_kit_revision}"
           mkdir -p "${source_root}/.ci/ci-kit"
@@ -79,6 +89,9 @@ jobs:
             "${ci_kit_revision}"
           git -C "${source_root}/.ci/ci-kit" checkout --detach \
             "${ci_kit_revision}"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          rm -f -- "${askpass}"
+          trap - EXIT INT TERM
 
       - name: Read and validate the version manifest
         shell: bash
@@ -119,17 +132,24 @@ jobs:
           builder_image="python-builder:sha-${GITHUB_SHA}"
           docker build \
             --target runtime \
+            --provenance=mode=max \
+            --sbom=true \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${runtime_image}" \
             .
           docker build \
             --target builder \
+            --provenance=mode=max \
+            --sbom=true \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
+            --build-arg "UV_SHA256=${UV_SHA256}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${builder_image}" \
             .
           scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
@@ -175,6 +195,18 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/publish_image.sh \
+            "python-runtime:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/python-runtime" \
+            "${RUNTIME_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          scripts/publish_image.sh \
+            "python-builder:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/python-builder" \
+            "${BUILDER_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
           runtime_ref="$(
             scripts/publish_image.sh \
               "python-runtime:sha-${GITHUB_SHA}" \

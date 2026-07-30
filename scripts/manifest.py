@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -13,6 +14,7 @@ MANIFEST = ROOT / "versions.json"
 SHA256_IMAGE = re.compile(r"^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$")
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def load() -> dict[str, object]:
@@ -33,6 +35,8 @@ def load() -> dict[str, object]:
         raise SystemExit("python.image must be digest-pinned")
     if not SEMVER.fullmatch(str(uv.get("version", ""))):
         raise SystemExit("uv.version must be an exact semantic version")
+    if not SHA256.fullmatch(str(uv.get("sha256", ""))):
+        raise SystemExit("uv.sha256 must be a full lowercase digest")
     revision = document.get("revision")
     if not isinstance(revision, int) or revision < 1:
         raise SystemExit("revision must be a positive integer")
@@ -57,11 +61,17 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(grype, dict)
     python_version = str(python["version"])
     uv_version = str(uv["version"])
+    uv_sha256 = str(uv["sha256"])
     revision = str(document["revision"])
+    evidence_sha256 = hashlib.sha256(
+        (ROOT / "security/evidence.json").read_bytes()
+    ).hexdigest()
     return {
         "PYTHON_VERSION": python_version,
         "PYTHON_IMAGE": str(python["image"]),
         "UV_VERSION": uv_version,
+        "UV_SHA256": uv_sha256,
+        "SECURITY_EVIDENCE_SHA256": evidence_sha256,
         "BASE_REVISION": revision,
         "RUNTIME_VERSION": f"{python_version}-r{revision}",
         "BUILDER_VERSION": f"{python_version}-uv{uv_version}-r{revision}",
