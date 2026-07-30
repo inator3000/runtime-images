@@ -1,0 +1,145 @@
+name: Validate and publish Python base images
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "python-*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check out exact source revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Read and validate the version manifest
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/manifest.py json >/dev/null
+          python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          python3 -m unittest discover -s tests -v
+          python3 -m compileall -q patches scripts tests
+          bash -n scripts/verify_images.sh scripts/publish_image.sh
+
+      - name: Verify immutable release tag
+        if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
+        shell: bash
+        env:
+          RELEASE_REF: ${{ gitea.ref }}
+        run: |
+          set -euo pipefail
+          expected_tag="$(python3 scripts/manifest.py release-tag)"
+          actual_tag="${RELEASE_REF#refs/tags/}"
+          test "${actual_tag}" = "${expected_tag}" || {
+            echo "Release tag ${actual_tag} does not match ${expected_tag}" >&2
+            exit 1
+          }
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "Release tag must point to a commit on main" >&2
+            exit 1
+          }
+
+      - name: Check out pinned ci-kit security tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: inator3000/ci-kit
+          ref: ${{ env.CI_KIT_REVISION }}
+          path: .ci/ci-kit
+          persist-credentials: false
+
+      - name: Build runtime and builder targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_image="python-runtime:sha-${GITHUB_SHA}"
+          builder_image="python-builder:sha-${GITHUB_SHA}"
+          docker build \
+            --target runtime \
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
+            --tag "${runtime_image}" \
+            .
+          docker build \
+            --target builder \
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
+            --build-arg "UV_VERSION=${UV_VERSION}" \
+            --tag "${builder_image}" \
+            .
+          scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
+
+      - name: Scan exact runtime image
+        shell: bash
+        env:
+          CI_KIT_ROOT: ${{ gitea.workspace }}/.ci/ci-kit
+          CI_DEPLOY_DIR: ${{ gitea.workspace }}
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: python-runtime:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.RUNTIME_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Scan exact builder image
+        shell: bash
+        env:
+          CI_KIT_ROOT: ${{ gitea.workspace }}/.ci/ci-kit
+          CI_DEPLOY_DIR: ${{ gitea.workspace }}
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: python-builder:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.BUILDER_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Publish immutable digest-addressed images
+        if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          runtime_ref="$(
+            scripts/publish_image.sh \
+              "python-runtime:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/python-runtime" \
+              "${RUNTIME_TAG}" \
+              "${GITHUB_WORKSPACE}/.ci/ci-kit"
+          )"
+          builder_ref="$(
+            scripts/publish_image.sh \
+              "python-builder:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/python-builder" \
+              "${BUILDER_TAG}" \
+              "${GITHUB_WORKSPACE}/.ci/ci-kit"
+          )"
+          {
+            echo "## Immutable Python base images"
+            echo
+            echo "\`PYTHON_RUNTIME_IMAGE=${runtime_ref}\`"
+            echo
+            echo "\`PYTHON_BUILDER_IMAGE=${builder_ref}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

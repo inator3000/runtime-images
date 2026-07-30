@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "python": {
+    "version": "3.14.6",
+    "image": "python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6"
+  },
+  "uv": {
+    "version": "0.11.32"
+  },
+  "revision": 1,
+  "ciKit": {
+    "revision": "f2b4b300655e00add98ad4c6c829f59380ab0be0"
+  },
+  "grype": {
+    "image": "anchore/grype@sha256:fd4ab4d1042b522c896e73bdf09ab8bf384fa417df99d6dd0d6e1008c7e7c821"
+  }
+}

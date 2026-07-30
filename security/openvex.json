@@ -1,0 +1,46 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://gitea.misaka.ai/inator3000/runtime-images/security/openvex/python-3.14.6-r1",
+  "author": "inator3000 Security",
+  "role": "Document Creator",
+  "timestamp": "2026-07-30T12:45:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-15308"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/python@3.14.6"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "CPython 3.14 upstream security commit 07efb08123ba9367a7107325adb9d5626dca1ca9 is applied to the digest-pinned Python 3.14.6 source image. Both the original and patched html.parser source hashes are fail-closed build inputs."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-11940"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/python@3.14.6"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "CPython 3.14 upstream security commit 79c06bd5c6afa3c440d50faf7ee1b147c8832b4c is applied to the digest-pinned Python 3.14.6 source image. Both the original and patched tarfile source hashes are fail-closed build inputs."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-11972"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/python@3.14.6"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "CPython 3.14 upstream security commit e86666c9dd256d52d0fbef6feb1ea4a51768fdec is applied to the digest-pinned Python 3.14.6 source image. Both the original and patched tarfile source hashes are fail-closed build inputs."
+    }
+  ]
+}
