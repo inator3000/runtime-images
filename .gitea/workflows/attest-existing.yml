@@ -93,10 +93,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          load_generated_environment() {
+            local key
+            local value
+            while IFS='=' read -r key value; do
+              [[ "${key}" =~ ^[A-Z][A-Z0-9_]*$ ]] || {
+                echo "Generated environment name is invalid" >&2
+                exit 1
+              }
+              export "${key}=${value}"
+              printf '%s=%s\n' "${key}" "${value}" >> "${GITHUB_ENV}"
+            done
+          }
           python3 scripts/manifest.py json >/dev/null
-          python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          load_generated_environment < <(python3 scripts/manifest.py shell)
           python3 scripts/attestation_target.py json >/dev/null
-          python3 scripts/attestation_target.py shell >> "${GITHUB_ENV}"
+          load_generated_environment \
+            < <(python3 scripts/attestation_target.py shell)
           python3 -m unittest discover -s tests -v
           python3 -m compileall -q patches scripts tests
           bash -n scripts/publish_attestation.sh
