@@ -20,16 +20,71 @@ jobs:
     runs-on: inator-dev
     timeout-minutes: 75
     steps:
-      - name: Check out exact source revision
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
+      - name: Check out exact source and ci-kit revisions
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "${REGISTRY_USER}"
+          test -n "${REGISTRY_PASSWORD}"
+          case "${REGISTRY_USER}${REGISTRY_PASSWORD}" in
+            *$'\n'*|*$'\r'*)
+              echo "Repository credentials contain an unsupported newline" >&2
+              exit 1
+              ;;
+          esac
+          source_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-images.XXXXXX")"
+          printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
+          askpass="$(mktemp "${RUNNER_TEMP:?}/runtime-images-askpass.XXXXXX")"
+          cleanup_askpass() {
+            rm -f -- "${askpass}"
+          }
+          trap cleanup_askpass EXIT INT TERM
+          chmod 700 "${askpass}"
+          cat >"${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${REGISTRY_USER}"
+          export GIT_AUTH_PASSWORD="${REGISTRY_PASSWORD}"
+          unset REGISTRY_USER REGISTRY_PASSWORD
+
+          git init --initial-branch main "${source_root}"
+          git -C "${source_root}" remote add origin \
+            https://gitea.misaka.ai/inator3000/runtime-images.git
+          git -C "${source_root}" fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main"
+          if ! git -C "${source_root}" cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -C "${source_root}" fetch --no-tags origin "${GITHUB_SHA}"
+          fi
+          git -C "${source_root}" checkout --detach "${GITHUB_SHA}"
+
+          ci_kit_revision="$(
+            python3 "${source_root}/scripts/manifest.py" shell \
+              | sed -n 's/^CI_KIT_REVISION=//p'
+          )"
+          test -n "${ci_kit_revision}"
+          mkdir -p "${source_root}/.ci/ci-kit"
+          git -C "${source_root}/.ci/ci-kit" init --initial-branch main
+          git -C "${source_root}/.ci/ci-kit" remote add origin \
+            https://gitea.misaka.ai/inator3000/ci-kit.git
+          git -C "${source_root}/.ci/ci-kit" fetch --no-tags origin \
+            "${ci_kit_revision}"
+          git -C "${source_root}/.ci/ci-kit" checkout --detach \
+            "${ci_kit_revision}"
 
       - name: Read and validate the version manifest
-        id: manifest
         shell: bash
         run: |
           set -euo pipefail
+          cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
           python3 -m unittest discover -s tests -v
@@ -43,30 +98,23 @@ jobs:
           RELEASE_REF: ${{ gitea.ref }}
         run: |
           set -euo pipefail
+          cd "${SOURCE_ROOT}"
           expected_tag="$(python3 scripts/manifest.py release-tag)"
           actual_tag="${RELEASE_REF#refs/tags/}"
           test "${actual_tag}" = "${expected_tag}" || {
             echo "Release tag ${actual_tag} does not match ${expected_tag}" >&2
             exit 1
           }
-          git fetch --no-tags origin main:refs/remotes/origin/main
           git merge-base --is-ancestor HEAD origin/main || {
             echo "Release tag must point to a commit on main" >&2
             exit 1
           }
 
-      - name: Check out pinned ci-kit security tooling
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: inator3000/ci-kit
-          ref: ${{ env.CI_KIT_REVISION }}
-          path: .ci/ci-kit
-          persist-credentials: false
-
       - name: Build runtime and builder targets
         shell: bash
         run: |
           set -euo pipefail
+          cd "${SOURCE_ROOT}"
           runtime_image="python-runtime:sha-${GITHUB_SHA}"
           builder_image="python-builder:sha-${GITHUB_SHA}"
           docker build \
@@ -89,8 +137,6 @@ jobs:
       - name: Scan exact runtime image
         shell: bash
         env:
-          CI_KIT_ROOT: ${{ gitea.workspace }}/.ci/ci-kit
-          CI_DEPLOY_DIR: ${{ gitea.workspace }}
           CI_COMMIT_SHA: ${{ gitea.sha }}
           CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
           CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
@@ -98,13 +144,15 @@ jobs:
           APP_IMAGE: python-runtime:sha-${{ gitea.sha }}
           APP_VERSION: ${{ env.RUNTIME_VERSION }}
           APP_REVISION: ${{ gitea.sha }}
-        run: bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
 
       - name: Scan exact builder image
         shell: bash
         env:
-          CI_KIT_ROOT: ${{ gitea.workspace }}/.ci/ci-kit
-          CI_DEPLOY_DIR: ${{ gitea.workspace }}
           CI_COMMIT_SHA: ${{ gitea.sha }}
           CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
           CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
@@ -112,7 +160,11 @@ jobs:
           APP_IMAGE: python-builder:sha-${{ gitea.sha }}
           APP_VERSION: ${{ env.BUILDER_VERSION }}
           APP_REVISION: ${{ gitea.sha }}
-        run: bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
 
       - name: Publish immutable digest-addressed images
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
@@ -122,19 +174,20 @@ jobs:
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
           set -euo pipefail
+          cd "${SOURCE_ROOT}"
           runtime_ref="$(
             scripts/publish_image.sh \
               "python-runtime:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/python-runtime" \
               "${RUNTIME_TAG}" \
-              "${GITHUB_WORKSPACE}/.ci/ci-kit"
+              "${SOURCE_ROOT}/.ci/ci-kit"
           )"
           builder_ref="$(
             scripts/publish_image.sh \
               "python-builder:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/python-builder" \
               "${BUILDER_TAG}" \
-              "${GITHUB_WORKSPACE}/.ci/ci-kit"
+              "${SOURCE_ROOT}/.ci/ci-kit"
           )"
           {
             echo "## Immutable Python base images"
@@ -152,3 +205,14 @@ jobs:
             "python-runtime:sha-${GITHUB_SHA}" \
             "python-builder:sha-${GITHUB_SHA}" \
             >/dev/null 2>&1 || true
+          if [ -n "${SOURCE_ROOT:-}" ]; then
+            case "${SOURCE_ROOT}" in
+              "${RUNNER_TEMP:?}"/runtime-images.*)
+                rm -rf -- "${SOURCE_ROOT}"
+                ;;
+              *)
+                echo "Refusing to remove an unexpected source path" >&2
+                exit 1
+                ;;
+            esac
+          fi

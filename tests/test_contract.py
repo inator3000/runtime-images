@@ -62,15 +62,9 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("scripts/manifest.py release-tag", workflow)
         self.assertIn("scripts/publish_image.sh", workflow)
         self.assertNotIn(":latest", workflow)
-        self.assertEqual(
-            len(
-                re.findall(
-                    r"actions/checkout@[0-9a-f]{40}",
-                    workflow,
-                )
-            ),
-            2,
-        )
+        self.assertNotRegex(workflow, r"actions/checkout@")
+        self.assertIn("GIT_ASKPASS", workflow)
+        self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
 
 
 if __name__ == "__main__":
