@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   images:
-    runs-on: ubuntu-latest
+    runs-on: inator-dev
     timeout-minutes: 75
     steps:
       - name: Check out exact source revision
@@ -143,3 +143,12 @@ jobs:
             echo
             echo "\`PYTHON_BUILDER_IMAGE=${builder_ref}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Remove local canary tags
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          docker image rm \
+            "python-runtime:sha-${GITHUB_SHA}" \
+            "python-builder:sha-${GITHUB_SHA}" \
+            >/dev/null 2>&1 || true
