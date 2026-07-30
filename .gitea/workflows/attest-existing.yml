@@ -1,0 +1,167 @@
+name: Attach signed OpenVEX to the approved runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-images-attestation
+  cancel-in-progress: false
+
+jobs:
+  attest:
+    runs-on: inator-dev
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact trusted source and ci-kit revisions
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "${REGISTRY_USER}"
+          test -n "${REGISTRY_PASSWORD}"
+          case "${REGISTRY_USER}${REGISTRY_PASSWORD}" in
+            *$'\n'*|*$'\r'*)
+              echo "Repository credentials contain an unsupported newline" >&2
+              exit 1
+              ;;
+          esac
+          source_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-attest.XXXXXX")"
+          printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
+          askpass="$(mktemp "${RUNNER_TEMP:?}/runtime-attest-askpass.XXXXXX")"
+          cleanup_askpass() {
+            rm -f -- "${askpass}"
+          }
+          trap cleanup_askpass EXIT INT TERM
+          chmod 700 "${askpass}"
+          cat >"${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${REGISTRY_USER}"
+          export GIT_AUTH_PASSWORD="${REGISTRY_PASSWORD}"
+          unset REGISTRY_USER REGISTRY_PASSWORD
+
+          git init --initial-branch main "${source_root}"
+          git -C "${source_root}" remote add origin \
+            https://gitea.misaka.ai/inator3000/runtime-images.git
+          git -C "${source_root}" fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main"
+          git -C "${source_root}" checkout --detach origin/main
+          [ "$(git -C "${source_root}" rev-parse HEAD)" = "${GITHUB_SHA}" ] || {
+            echo "Workflow dispatch must target the current main commit" >&2
+            exit 1
+          }
+
+          ci_kit_revision="$(
+            python3 - "${source_root}/versions.json" <<'PY'
+          import json
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              document = json.load(source)
+          revision = document.get("ciKit", {}).get("revision", "")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision):
+              raise SystemExit("ciKit.revision must be a full commit SHA")
+          print(revision)
+          PY
+          )"
+          mkdir -p "${source_root}/.ci/ci-kit"
+          git -C "${source_root}/.ci/ci-kit" init --initial-branch main
+          git -C "${source_root}/.ci/ci-kit" remote add origin \
+            https://gitea.misaka.ai/inator3000/ci-kit.git
+          git -C "${source_root}/.ci/ci-kit" fetch --no-tags origin \
+            "${ci_kit_revision}"
+          git -C "${source_root}/.ci/ci-kit" checkout --detach \
+            "${ci_kit_revision}"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          rm -f -- "${askpass}"
+          trap - EXIT INT TERM
+
+      - name: Validate the approved digest and signing contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          python3 scripts/manifest.py json >/dev/null
+          python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          python3 scripts/attestation_target.py json >/dev/null
+          python3 scripts/attestation_target.py shell >> "${GITHUB_ENV}"
+          python3 -m unittest discover -s tests -v
+          python3 -m compileall -q patches scripts tests
+          bash -n scripts/publish_attestation.sh
+          git diff --check
+          for path in \
+            security/attestation-target.json \
+            security/cosign.pub \
+            security/openvex.json; do
+            git ls-files --error-unmatch -- "${path}" >/dev/null
+            git diff --quiet HEAD -- "${path}" || {
+              echo "Trusted attestation input differs from the target commit" >&2
+              exit 1
+            }
+          done
+          actual_predicate_hash="$(
+            sha256sum -- "${ATTESTATION_PREDICATE}" | awk '{ print $1 }'
+          )"
+          [ "${actual_predicate_hash}" = "${ATTESTATION_PREDICATE_SHA256}" ]
+          actual_key_hash="$(
+            sha256sum -- security/cosign.pub | awk '{ print $1 }'
+          )"
+          [ "${actual_key_hash}" = "${COSIGN_PUBLIC_KEY_SHA256}" ]
+
+      - name: Publish or verify the exact signed attestation
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          attestation_ref="$(
+            scripts/publish_attestation.sh \
+              "${ATTESTATION_IMAGE}" \
+              "${ATTESTATION_TAG}" \
+              "${ATTESTATION_PREDICATE}" \
+              security/cosign.pub \
+              "${COSIGN_IMAGE}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          {
+            echo "## Signed runtime OpenVEX"
+            echo
+            echo "\`PYTHON_RUNTIME_IMAGE=${ATTESTATION_IMAGE}\`"
+            echo
+            echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Remove trusted checkout and local Cosign image
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [ -n "${COSIGN_IMAGE:-}" ]; then
+            docker image rm "${COSIGN_IMAGE}" >/dev/null 2>&1 || true
+          fi
+          if [ -n "${SOURCE_ROOT:-}" ]; then
+            case "${SOURCE_ROOT}" in
+              "${RUNNER_TEMP:?}"/runtime-attest.*)
+                rm -rf -- "${SOURCE_ROOT}"
+                ;;
+              *)
+                echo "Refusing to remove an unexpected source path" >&2
+                exit 1
+                ;;
+            esac
+          fi

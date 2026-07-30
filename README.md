@@ -20,3 +20,11 @@ Both targets carry digest-bound BuildKit provenance and SBOM attestations. The
 runtime also embeds read-only backport evidence, removes `pip`/`ensurepip`, and
 defaults to UID/GID `10001`. The builder installs only the exact `uv` wheel
 allowed by the manifest's SHA-256.
+
+The runtime OpenVEX is also published as a Cosign-signed, digest-bound in-toto
+attestation. Gitea does not expose OCI referrers, so the exact-pinned Cosign
+client uses the classic `sha256-<digest>.att` attachment with public
+Rekor/signing services explicitly disabled. `ci-kit` owns the trust anchor and
+validates the signature, exact subject digest, OpenVEX predicate, embedded
+evidence, and effective patched files before using the VEX in a final-image
+scan.

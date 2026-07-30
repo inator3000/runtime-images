@@ -12,6 +12,10 @@
   "ciKit": {
     "revision": "f2b4b300655e00add98ad4c6c829f59380ab0be0"
   },
+  "cosign": {
+    "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",
+    "publicKeySha256": "d1cbb061495f56d725840cf9b6a3c913e02b254c3fcd2fbbd47ce8729867911d"
+  },
   "grype": {
     "image": "anchore/grype@sha256:fd4ab4d1042b522c896e73bdf09ab8bf384fa417df99d6dd0d6e1008c7e7c821"
   }

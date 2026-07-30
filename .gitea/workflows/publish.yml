@@ -100,9 +100,13 @@ jobs:
           cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          python3 scripts/attestation_target.py json >/dev/null
           python3 -m unittest discover -s tests -v
           python3 -m compileall -q patches scripts tests
-          bash -n scripts/verify_images.sh scripts/publish_image.sh
+          bash -n \
+            scripts/verify_images.sh \
+            scripts/publish_image.sh \
+            scripts/publish_attestation.sh
 
       - name: Verify immutable release tag
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
@@ -192,6 +196,8 @@ jobs:
         env:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
@@ -221,12 +227,23 @@ jobs:
               "${BUILDER_TAG}" \
               "${SOURCE_ROOT}/.ci/ci-kit"
           )"
+          attestation_ref="$(
+            scripts/publish_attestation.sh \
+              "${runtime_ref}" \
+              "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
+              "${SOURCE_ROOT}/security/openvex.json" \
+              "${SOURCE_ROOT}/security/cosign.pub" \
+              "${COSIGN_IMAGE}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
           {
             echo "## Immutable Python base images"
             echo
             echo "\`PYTHON_RUNTIME_IMAGE=${runtime_ref}\`"
             echo
             echo "\`PYTHON_BUILDER_IMAGE=${builder_ref}\`"
+            echo
+            echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Remove local canary tags

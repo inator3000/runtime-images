@@ -24,11 +24,18 @@ def load() -> dict[str, object]:
     python = document.get("python")
     uv = document.get("uv")
     ci_kit = document.get("ciKit")
+    cosign = document.get("cosign")
     grype = document.get("grype")
     if not isinstance(python, dict) or not isinstance(uv, dict):
         raise SystemExit("versions.json must define python and uv objects")
-    if not isinstance(ci_kit, dict) or not isinstance(grype, dict):
-        raise SystemExit("versions.json must define ciKit and grype objects")
+    if (
+        not isinstance(ci_kit, dict)
+        or not isinstance(cosign, dict)
+        or not isinstance(grype, dict)
+    ):
+        raise SystemExit(
+            "versions.json must define ciKit, cosign, and grype objects"
+        )
     if not SEMVER.fullmatch(str(python.get("version", ""))):
         raise SystemExit("python.version must be an exact semantic version")
     if not SHA256_IMAGE.fullmatch(str(python.get("image", ""))):
@@ -42,6 +49,19 @@ def load() -> dict[str, object]:
         raise SystemExit("revision must be a positive integer")
     if not COMMIT.fullmatch(str(ci_kit.get("revision", ""))):
         raise SystemExit("ciKit.revision must be a full commit SHA")
+    cosign_image = str(cosign.get("image", ""))
+    if (
+        not cosign_image.startswith("gcr.io/projectsigstore/cosign:v")
+        or not SHA256_IMAGE.fullmatch(cosign_image)
+    ):
+        raise SystemExit("cosign.image must pin the official image by digest")
+    if not SHA256.fullmatch(str(cosign.get("publicKeySha256", ""))):
+        raise SystemExit("cosign.publicKeySha256 must be a full lowercase digest")
+    public_key_hash = hashlib.sha256(
+        (ROOT / "security/cosign.pub").read_bytes()
+    ).hexdigest()
+    if public_key_hash != cosign["publicKeySha256"]:
+        raise SystemExit("cosign public key does not match its pinned digest")
     grype_image = str(grype.get("image", ""))
     if not grype_image.startswith("anchore/grype@sha256:") or not SHA256_IMAGE.fullmatch(
         grype_image
@@ -54,10 +74,12 @@ def values(document: dict[str, object]) -> dict[str, str]:
     python = document["python"]
     uv = document["uv"]
     ci_kit = document["ciKit"]
+    cosign = document["cosign"]
     grype = document["grype"]
     assert isinstance(python, dict)
     assert isinstance(uv, dict)
     assert isinstance(ci_kit, dict)
+    assert isinstance(cosign, dict)
     assert isinstance(grype, dict)
     python_version = str(python["version"])
     uv_version = str(uv["version"])
@@ -79,6 +101,8 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "RUNTIME_TAG": f"{python_version}-r{revision}",
         "BUILDER_TAG": f"{python_version}-uv{uv_version}-r{revision}",
         "CI_KIT_REVISION": str(ci_kit["revision"]),
+        "COSIGN_IMAGE": str(cosign["image"]),
+        "COSIGN_PUBLIC_KEY_SHA256": str(cosign["publicKeySha256"]),
         "GRYPE_IMAGE": str(grype["image"]),
     }
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import runpy
 import unittest
 from pathlib import Path
@@ -23,6 +24,16 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r1")
         self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r1")
         self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r1")
+        self.assertRegex(
+            resolved["COSIGN_IMAGE"],
+            r"^gcr\.io/projectsigstore/cosign:v3\.1\.2@sha256:[0-9a-f]{64}$",
+        )
+        self.assertEqual(
+            resolved["COSIGN_PUBLIC_KEY_SHA256"],
+            hashlib.sha256(
+                (ROOT / "security/cosign.pub").read_bytes()
+            ).hexdigest(),
+        )
 
     def test_dockerfile_has_separate_clean_runtime_and_builder(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -124,6 +135,60 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertNotRegex(workflow, r"actions/checkout@")
         self.assertIn("GIT_ASKPASS", workflow)
         self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
+        self.assertIn("scripts/publish_attestation.sh", workflow)
+        self.assertIn("--new-bundle-format=false", (
+            ROOT / "scripts/publish_attestation.sh"
+        ).read_text())
+        self.assertIn("--use-signing-config=false", (
+            ROOT / "scripts/publish_attestation.sh"
+        ).read_text())
+        self.assertIn("--tlog-upload=false", (
+            ROOT / "scripts/publish_attestation.sh"
+        ).read_text())
+        publisher = (ROOT / "scripts/publish_attestation.sh").read_text()
+        self.assertLess(
+            publisher.index("public-key"),
+            publisher.index("attest -y"),
+        )
+        self.assertIn(
+            "Cosign private key does not match the committed trust root",
+            publisher,
+        )
+
+    def test_existing_release_attestation_target_is_exact(self) -> None:
+        target = json.loads(
+            (ROOT / "security/attestation-target.json").read_text()
+        )
+        self.assertEqual(
+            target["image"],
+            "gitea.misaka.ai/inator3000/python-runtime@"
+            "sha256:3fd3cda777f8a69eb117b10216bdea80"
+            "c821fcf53a57b9d718cd81d841ed2fb3",
+        )
+        self.assertEqual(
+            target["tag"],
+            "gitea.misaka.ai/inator3000/python-runtime:3.14.6-r1",
+        )
+        self.assertEqual(target["predicate"], "security/openvex.json")
+        self.assertEqual(
+            target["predicateSha256"],
+            hashlib.sha256(
+                (ROOT / target["predicate"]).read_bytes()
+            ).hexdigest(),
+        )
+        attest_workflow = (
+            ROOT / ".gitea/workflows/attest-existing.yml"
+        ).read_text()
+        self.assertIn("workflow_dispatch:", attest_workflow)
+        self.assertNotIn("pull_request:", attest_workflow)
+        self.assertIn(
+            "scripts/attestation_target.py shell",
+            attest_workflow,
+        )
+        self.assertIn(
+            "scripts/publish_attestation.sh",
+            attest_workflow,
+        )
 
     def test_publication_is_idempotent_only_for_the_same_tested_image(self) -> None:
         publisher = (ROOT / "scripts/publish_image.sh").read_text()
