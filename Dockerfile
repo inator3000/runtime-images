@@ -5,6 +5,7 @@ ARG PYTHON_IMAGE=python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e63
 FROM ${PYTHON_IMAGE} AS patched-python
 
 ARG IMAGE_REVISION
+ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u2
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,7 +15,8 @@ LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtim
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       ai.misaka.inator.python.version="3.14.6" \
       ai.misaka.inator.python.upstream="python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6" \
-      ai.misaka.inator.python.security-backports="CVE-2026-15308,CVE-2026-11940,CVE-2026-11972"
+      ai.misaka.inator.python.security-backports="CVE-2026-15308,CVE-2026-11940,CVE-2026-11972" \
+      ai.misaka.inator.openssl.debian-version="${OPENSSL_DEBIAN_VERSION}"
 
 COPY patches/apply_cpython_html_parser_patch.py \
      patches/apply_cpython_tarfile_patches.py \
@@ -23,6 +25,19 @@ COPY security/evidence.json security/openvex.json /usr/share/inator3000/security
 
 RUN set -eu; \
     test -n "${IMAGE_REVISION}"; \
+    test -n "${OPENSSL_DEBIAN_VERSION}"; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      --only-upgrade \
+      --no-install-recommends \
+      "libssl3t64=${OPENSSL_DEBIAN_VERSION}" \
+      "openssl=${OPENSSL_DEBIAN_VERSION}" \
+      "openssl-provider-legacy=${OPENSSL_DEBIAN_VERSION}"; \
+    for package in libssl3t64 openssl openssl-provider-legacy; do \
+      test "$(dpkg-query -W -f='${Version}' "${package}")" = \
+        "${OPENSSL_DEBIAN_VERSION}"; \
+    done; \
+    rm -rf /var/lib/apt/lists/*; \
     test -r /etc/ssl/certs/ca-certificates.crt; \
     python /tmp/runtime-image-patches/apply_cpython_html_parser_patch.py; \
     python /tmp/runtime-image-patches/apply_cpython_tarfile_patches.py; \
@@ -36,7 +51,7 @@ RUN set -eu; \
 FROM patched-python AS runtime
 
 ARG IMAGE_REVISION
-ARG RUNTIME_VERSION=3.14.6-r1
+ARG RUNTIME_VERSION=3.14.6-r2
 ARG SECURITY_EVIDENCE_SHA256
 
 LABEL org.opencontainers.image.title="inator3000 Python runtime" \
@@ -64,7 +79,7 @@ USER 10001:10001
 FROM patched-python AS builder
 
 ARG IMAGE_REVISION
-ARG BUILDER_VERSION=3.14.6-uv0.11.32-r1
+ARG BUILDER_VERSION=3.14.6-uv0.11.32-r2
 ARG UV_VERSION=0.11.32
 ARG UV_SHA256
 ARG SECURITY_EVIDENCE_SHA256

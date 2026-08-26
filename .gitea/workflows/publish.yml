@@ -140,6 +140,7 @@ jobs:
             --sbom=true \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${runtime_image}" \
@@ -150,6 +151,7 @@ jobs:
             --sbom=true \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
             --build-arg "UV_SHA256=${UV_SHA256}" \

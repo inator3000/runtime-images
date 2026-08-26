@@ -6,6 +6,11 @@ Shared, digest-pinned Python images for the inator3000 fleet:
   `10001`, without `pip`, `uv`, compilers or build tooling.
 - `python-builder`: the same patched CPython ABI plus an exact `uv` version.
 
+Both targets also install and verify the exact Debian security build of
+`libssl3t64`, `openssl`, and `openssl-provider-legacy` declared in
+`versions.json`. The shared stage upgrades all three packages atomically, so
+the runtime and builder retain identical OpenSSL userspace.
+
 `versions.json` is the single release manifest. A release is published only from
 the matching immutable tag (`python-<python-version>-r<revision>`). Consumers
 must authenticate to the private registry and pin the registry digest, never

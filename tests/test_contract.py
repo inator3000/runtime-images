@@ -21,9 +21,13 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["UV_SHA256"],
             "3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4",
         )
-        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r1")
-        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r1")
-        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r1")
+        self.assertEqual(
+            resolved["OPENSSL_DEBIAN_VERSION"],
+            "3.5.7-1~deb13u2",
+        )
+        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r2")
+        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r2")
+        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r2")
         self.assertRegex(
             resolved["COSIGN_IMAGE"],
             r"^gcr\.io/projectsigstore/cosign:v3\.1\.2@sha256:[0-9a-f]{64}$",
@@ -39,7 +43,8 @@ class RuntimeImageContractTests(unittest.TestCase):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("FROM patched-python AS runtime", dockerfile)
         self.assertIn("FROM patched-python AS builder", dockerfile)
-        runtime, builder = dockerfile.split("FROM patched-python AS builder", 1)
+        patched, targets = dockerfile.split("FROM patched-python AS runtime", 1)
+        runtime, builder = targets.split("FROM patched-python AS builder", 1)
         self.assertIn("python -m pip --version", runtime)
         self.assertNotIn("pip install", runtime)
         self.assertIn('USER 10001:10001', runtime)
@@ -52,6 +57,23 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
         self.assertIn("--require-hashes", builder)
         self.assertIn('ARG UV_SHA256', builder)
+        self.assertIn('ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u2', patched)
+        for package in (
+            "libssl3t64",
+            "openssl",
+            "openssl-provider-legacy",
+        ):
+            self.assertEqual(
+                patched.count(f'"{package}=${{OPENSSL_DEBIAN_VERSION}}"'),
+                1,
+            )
+        self.assertEqual(
+            patched.count(
+                "for package in libssl3t64 openssl openssl-provider-legacy",
+            ),
+            1,
+        )
+        self.assertIn("rm -rf /var/lib/apt/lists/*", patched)
 
     def test_security_evidence_and_vex_cover_exact_backports(self) -> None:
         evidence = json.loads((ROOT / "security/evidence.json").read_text())
@@ -130,6 +152,12 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("scripts/publish_image.sh", workflow)
         self.assertIn("--provenance=mode=max", workflow)
         self.assertIn("--sbom=true", workflow)
+        self.assertEqual(
+            workflow.count(
+                '--build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}"'
+            ),
+            2,
+        )
         self.assertIn("preflight >/dev/null", workflow)
         self.assertNotIn(":latest", workflow)
         self.assertNotRegex(workflow, r"actions/checkout@")
@@ -153,6 +181,19 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn(
             "Cosign private key does not match the committed trust root",
             publisher,
+        )
+        verifier = (ROOT / "scripts/verify_images.sh").read_text()
+        self.assertIn(
+            "ai.misaka.inator.openssl.debian-version",
+            verifier,
+        )
+        self.assertIn(
+            "for package in libssl3t64 openssl openssl-provider-legacy",
+            verifier,
+        )
+        self.assertIn(
+            "sh \"${OPENSSL_DEBIAN_VERSION}\" '${Version}'",
+            verifier,
         )
 
     def test_existing_release_attestation_target_is_exact(self) -> None:

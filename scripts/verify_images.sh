@@ -24,9 +24,11 @@ label() {
 [ "$(label "${runtime_image}" org.opencontainers.image.version)" = "${RUNTIME_VERSION}" ]
 [ "$(label "${runtime_image}" org.opencontainers.image.revision)" = "${expected_revision}" ]
 [ "$(label "${runtime_image}" ai.misaka.inator.runtime.kind)" = "python-runtime" ]
+[ "$(label "${runtime_image}" ai.misaka.inator.openssl.debian-version)" = "${OPENSSL_DEBIAN_VERSION}" ]
 [ "$(label "${builder_image}" org.opencontainers.image.version)" = "${BUILDER_VERSION}" ]
 [ "$(label "${builder_image}" org.opencontainers.image.revision)" = "${expected_revision}" ]
 [ "$(label "${builder_image}" ai.misaka.inator.runtime.kind)" = "python-builder" ]
+[ "$(label "${builder_image}" ai.misaka.inator.openssl.debian-version)" = "${OPENSSL_DEBIAN_VERSION}" ]
 [ "$(label "${builder_image}" ai.misaka.inator.uv.version)" = "${UV_VERSION}" ]
 [ "$(label "${builder_image}" ai.misaka.inator.uv.sha256)" = "${UV_SHA256}" ]
 [ "$(label "${runtime_image}" ai.misaka.inator.security.evidence.sha256)" = "${SECURITY_EVIDENCE_SHA256}" ]
@@ -34,6 +36,13 @@ label() {
 [ "$(docker image inspect --format '{{.Config.User}}' "${runtime_image}")" = "10001:10001" ]
 
 for image in "${runtime_image}" "${builder_image}"; do
+  docker run --rm --entrypoint sh "${image}" -ec '
+    expected="$1"
+    version_format="$2"
+    for package in libssl3t64 openssl openssl-provider-legacy; do
+      test "$(dpkg-query -W -f="${version_format}" "${package}")" = "${expected}"
+    done
+  ' sh "${OPENSSL_DEBIAN_VERSION}" '${Version}'
   docker run --rm "${image}" python -c \
     "from html.parser import HTMLParser; import hashlib, inspect, pathlib, tarfile; assert hasattr(HTMLParser(), '_pending'); assert 'if not data:' in inspect.getsource(tarfile._Stream.seek); assert 'unfiltered.replace(name=tarinfo.name, deep=False)' in inspect.getsource(tarfile.TarFile.makelink_with_filter); assert hashlib.sha256(pathlib.Path('/usr/local/lib/python3.14/html/parser.py').read_bytes()).hexdigest() == '951b46301862483dbcb3debbbd39b4cef3b85ebe488f86cc2ff667f834dfe523'; assert hashlib.sha256(pathlib.Path('/usr/local/lib/python3.14/tarfile.py').read_bytes()).hexdigest() == 'cd40ce00679141627abfea49e2b9fa8245b6af1cdf1e29cb0e45559d08090635'; assert hashlib.sha256(pathlib.Path('/usr/share/inator3000/security/evidence.json').read_bytes()).hexdigest() == '${SECURITY_EVIDENCE_SHA256}'"
 done
