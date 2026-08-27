@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
 ARG PYTHON_IMAGE=python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6
-ARG NODE_IMAGE=node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3
+ARG NODE_IMAGE=node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
 
 FROM ${PYTHON_IMAGE} AS python-base
 
@@ -114,7 +114,7 @@ RUN set -eu; \
 FROM ${NODE_IMAGE} AS node-base
 
 ARG IMAGE_REVISION
-ARG NODE_VERSION=22.23.1
+ARG NODE_VERSION=22.23.2
 ARG NPM_VERSION=10.9.8
 ARG NODE_OPENSSL_VERSION=3.5.7
 ARG NODE_CA_BUNDLE_SHA256
@@ -123,7 +123,7 @@ ARG NODE_SECURITY_EVIDENCE_SHA256
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       ai.misaka.inator.node.version="${NODE_VERSION}" \
-      ai.misaka.inator.node.upstream="node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3" \
+      ai.misaka.inator.node.upstream="node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5" \
       ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
       ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
       ai.misaka.inator.security.evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}"
@@ -148,8 +148,8 @@ RUN set -eu; \
 FROM node-base AS node-builder
 
 ARG IMAGE_REVISION
-ARG NODE_BUILDER_VERSION=22.23.1-npm10.9.8-r1
-ARG NODE_VERSION=22.23.1
+ARG NODE_BUILDER_VERSION=22.23.2-npm10.9.8-r1
+ARG NODE_VERSION=22.23.2
 ARG NPM_VERSION=10.9.8
 
 USER root
@@ -169,8 +169,8 @@ RUN set -eu; \
 FROM node-base AS node-runtime
 
 ARG IMAGE_REVISION
-ARG NODE_RUNTIME_VERSION=22.23.1-r1
-ARG NODE_VERSION=22.23.1
+ARG NODE_RUNTIME_VERSION=22.23.2-r1
+ARG NODE_VERSION=22.23.2
 
 ENV NODE_ENV=production
 
@@ -211,8 +211,8 @@ USER 10001:10001
 FROM runtime AS python-node-runtime
 
 ARG IMAGE_REVISION
-ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.6-r2-node22.23.1-r1
-ARG NODE_VERSION=22.23.1
+ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.6-r2-node22.23.2-r1
+ARG NODE_VERSION=22.23.2
 ARG NODE_OPENSSL_VERSION=3.5.7
 ARG NODE_CA_BUNDLE_SHA256
 ARG NODE_SECURITY_EVIDENCE_SHA256

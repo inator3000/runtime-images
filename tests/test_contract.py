@@ -29,26 +29,26 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r2")
         self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r2")
         self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.6-r2")
-        self.assertEqual(resolved["NODE_VERSION"], "22.23.1")
+        self.assertEqual(resolved["NODE_VERSION"], "22.23.2")
         self.assertEqual(resolved["NPM_VERSION"], "10.9.8")
         self.assertEqual(resolved["NODE_OPENSSL_VERSION"], "3.5.7")
         self.assertEqual(
             resolved["NODE_CA_BUNDLE_SHA256"],
             "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
         )
-        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.1-r1")
-        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.1-r1")
+        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r1")
+        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r1")
         self.assertEqual(
             resolved["NODE_BUILDER_TAG"],
-            "22.23.1-npm10.9.8-r1",
+            "22.23.2-npm10.9.8-r1",
         )
         self.assertEqual(
             resolved["PYTHON_NODE_RUNTIME_TAG"],
-            "python3.14.6-r2-node22.23.1-r1",
+            "python3.14.6-r2-node22.23.2-r1",
         )
         self.assertEqual(
             resolved["CI_KIT_REVISION"],
-            "e91719b74c474576aa3aa0853061b90202b6d51e",
+            "2690bb18701691e013026b8165bdf670bf358ea7",
         )
         self.assertRegex(
             resolved["COSIGN_IMAGE"],
@@ -101,7 +101,7 @@ class RuntimeImageContractTests(unittest.TestCase):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(
             dockerfile,
-            r"node:22\.23\.1-slim@sha256:[0-9a-f]{64}",
+            r"node:22\.23\.2-slim@sha256:[0-9a-f]{64}",
         )
         manifest = json.loads((ROOT / "versions.json").read_text())
         self.assertIn(manifest["node"]["image"], dockerfile)

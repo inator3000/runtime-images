@@ -5,9 +5,9 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 - `python-runtime`: patched CPython, CA roots, standard environment and UID/GID
   `10001`, without `pip`, `uv`, compilers or build tooling.
 - `python-builder`: the same patched CPython ABI plus an exact `uv` version.
-- `node-builder`: Node 22.23.1 with npm 10.9.8 for every frontend and Node
+- `node-builder`: Node 22.23.2 with npm 10.9.8 for every frontend and Node
   dependency build.
-- `node-runtime`: Node 22.23.1, CA roots and UID/GID `10001`, with npm, npx,
+- `node-runtime`: Node 22.23.2, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
 - `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
   is the final-image base for Steaminator, whose Python service invokes its
@@ -35,7 +35,7 @@ The Python runtime also embeds read-only backport evidence, removes
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
 The Node targets use the fleet's existing multi-architecture upstream pin,
-`node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3`.
+`node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5`.
 The embedded Node OpenSSL version is checked as exactly `3.5.7` at build and
 runtime verification. The upstream slim image has no system CA bundle, so the
 Node targets copy the exact hashed bundle from the manifest's digest-pinned
@@ -46,9 +46,9 @@ blocking fixable High/Critical policy as the Python targets.
 The first Node release publishes these immutable tags; the release summary
 provides the digest that must be appended to each consumer reference:
 
-- `gitea.misaka.ai/inator3000/node-builder:22.23.1-npm10.9.8-r1@sha256:<digest>`
-- `gitea.misaka.ai/inator3000/node-runtime:22.23.1-r1@sha256:<digest>`
-- `gitea.misaka.ai/inator3000/python-node-runtime:python3.14.6-r2-node22.23.1-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-builder:22.23.2-npm10.9.8-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-runtime:22.23.2-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/python-node-runtime:python3.14.6-r2-node22.23.2-r1@sha256:<digest>`
 
 All ten frontend build stages consume `node-builder`. Steaminator additionally
 uses `node-builder` to lock its helper dependencies and
