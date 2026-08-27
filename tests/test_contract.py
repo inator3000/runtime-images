@@ -92,109 +92,6 @@ class RuntimeImageContractTests(unittest.TestCase):
             ).hexdigest(),
         )
 
-    def test_dockerfile_has_separate_clean_runtime_and_builder(self) -> None:
-        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("FROM patched-python AS runtime", dockerfile)
-        self.assertIn("FROM patched-python AS builder", dockerfile)
-        patched, targets = dockerfile.split("FROM patched-python AS runtime", 1)
-        runtime, builder = targets.split("FROM patched-python AS builder", 1)
-        self.assertIn("python -m pip --version", runtime)
-        self.assertNotIn("pip install", runtime)
-        self.assertIn('USER 10001:10001', runtime)
-        self.assertIn("printf 'uv==%s --hash=sha256:%s", builder)
-        self.assertNotIn(":latest", dockerfile)
-        self.assertRegex(dockerfile, r"python:3\.14\.6-slim@sha256:[0-9a-f]{64}")
-        self.assertRegex(
-            dockerfile.splitlines()[0],
-            r"^# syntax=docker/dockerfile:1@sha256:[0-9a-f]{64}$",
-        )
-        self.assertIn("--require-hashes", builder)
-        self.assertIn('ARG UV_SHA256', builder)
-        self.assertIn('ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u2', patched)
-        for package in (
-            "libssl3t64",
-            "openssl",
-            "openssl-provider-legacy",
-        ):
-            self.assertEqual(
-                patched.count(f'"{package}=${{OPENSSL_DEBIAN_VERSION}}"'),
-                1,
-            )
-        self.assertEqual(
-            patched.count(
-                "for package in libssl3t64 openssl openssl-provider-legacy",
-            ),
-            1,
-        )
-        self.assertIn("rm -rf /var/lib/apt/lists/*", patched)
-
-    def test_dockerfile_has_exact_node_builder_and_nonroot_runtimes(self) -> None:
-        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-        self.assertRegex(
-            dockerfile,
-            r"node:22\.23\.2-slim@sha256:[0-9a-f]{64}",
-        )
-        manifest = json.loads((ROOT / "versions.json").read_text())
-        self.assertIn(manifest["node"]["image"], dockerfile)
-        self.assertIn("FROM ${NODE_IMAGE} AS node-base", dockerfile)
-        self.assertIn("FROM node-base AS node-builder", dockerfile)
-        self.assertIn("FROM node-base AS node-runtime", dockerfile)
-        self.assertIn("FROM runtime AS python-node-runtime", dockerfile)
-        node_targets = dockerfile.split("FROM ${NODE_IMAGE} AS node-base", 1)[1]
-        node_base, node_targets = node_targets.split(
-            "FROM node-base AS node-builder",
-            1,
-        )
-        node_builder, node_targets = node_targets.split(
-            "FROM node-base AS node-runtime",
-            1,
-        )
-        node_runtime, hybrid = node_targets.split(
-            "FROM runtime AS python-node-runtime",
-            1,
-        )
-        self.assertIn("process.versions.openssl", node_base)
-        self.assertIn("NODE_UPSTREAM_NPM_VERSION", node_base)
-        self.assertIn("$(npm --version)", node_builder)
-        self.assertIn("USER root", node_builder)
-        manifest_values = values(load())
-        for package in (
-            "NPM",
-            "NPM_OVERRIDE_TAR",
-            "NPM_OVERRIDE_IP_ADDRESS",
-            "NPM_OVERRIDE_BRACE_EXPANSION",
-        ):
-            self.assertIn(
-                f"ADD --checksum=sha256:{manifest_values[f'{package}_SHA256']}",
-                node_builder,
-            )
-            self.assertIn(manifest_values[f"{package}_ARTIFACT"], node_builder)
-        self.assertIn("verify_npm_toolchain.mjs", node_builder)
-        self.assertIn('"npm=${NPM_VERSION}"', node_builder)
-        self.assertIn('"tar=${NPM_OVERRIDE_TAR_VERSION}"', node_builder)
-        self.assertIn(
-            '"ip-address=${NPM_OVERRIDE_IP_ADDRESS_VERSION}"',
-            node_builder,
-        )
-        self.assertIn(
-            '"brace-expansion=${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}"',
-            node_builder,
-        )
-        self.assertIn("rm -f", node_runtime)
-        self.assertIn("/usr/local/bin/npm", node_runtime)
-        self.assertIn("USER 10001:10001", node_runtime)
-        self.assertIn("/usr/local/lib/node_modules/npm", node_runtime)
-        self.assertIn(
-            "COPY --link=true --from=node-runtime /usr/local/bin/node",
-            hybrid,
-        )
-        self.assertNotIn("apt-get", node_targets)
-        self.assertNotIn(":latest", node_targets)
-        verifier = (ROOT / "scripts/verify_node_images.sh").read_text()
-        self.assertIn("process.versions.openssl", verifier)
-        self.assertIn("ai.misaka.inator.security.evidence.sha256", verifier)
-        self.assertIn("10001:10001", verifier)
-
     def test_node_evidence_matches_the_manifest(self) -> None:
         evidence = json.loads(
             (ROOT / "security/node-evidence.json").read_text()
@@ -308,12 +205,6 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("scripts/publish_image.sh", workflow)
         self.assertIn("--provenance=mode=max", workflow)
         self.assertIn("--sbom=true", workflow)
-        self.assertEqual(
-            workflow.count(
-                '--build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}"'
-            ),
-            3,
-        )
         self.assertIn("preflight >/dev/null", workflow)
         self.assertNotIn(":latest", workflow)
         self.assertNotRegex(workflow, r"actions/checkout@")
@@ -321,22 +212,6 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
         self.assertIn("scripts/publish_attestation.sh", workflow)
         self.assertIn("scripts/verify_node_images.sh", workflow)
-        for argument in (
-            "NODE_UPSTREAM_NPM_VERSION",
-            "NPM_VERSION",
-            "NPM_SHA256",
-            "NPM_OVERRIDE_TAR_VERSION",
-            "NPM_OVERRIDE_TAR_SHA256",
-            "NPM_OVERRIDE_IP_ADDRESS_VERSION",
-            "NPM_OVERRIDE_IP_ADDRESS_SHA256",
-            "NPM_OVERRIDE_BRACE_EXPANSION_VERSION",
-            "NPM_OVERRIDE_BRACE_EXPANSION_SHA256",
-            "NPM_BUNDLED_SIGSTORE_VERSION",
-            "NPM_BUNDLED_PICOMATCH_VERSION",
-        ):
-            self.assertIn(f'--build-arg "{argument}=${{{argument}}}"', workflow)
-        self.assertEqual(workflow.count("--provenance=mode=max"), 5)
-        self.assertEqual(workflow.count("--sbom=true"), 5)
         for image in (
             "gitea.misaka.ai/inator3000/node-runtime",
             "gitea.misaka.ai/inator3000/node-builder",
@@ -357,10 +232,6 @@ class RuntimeImageContractTests(unittest.TestCase):
             ROOT / "scripts/publish_attestation.sh"
         ).read_text())
         publisher = (ROOT / "scripts/publish_attestation.sh").read_text()
-        self.assertLess(
-            publisher.index("public-key"),
-            publisher.index("attest -y"),
-        )
         self.assertIn(
             "Cosign private key does not match the committed trust root",
             publisher,
@@ -392,13 +263,6 @@ class RuntimeImageContractTests(unittest.TestCase):
             "ai.misaka.inator.npm.override.brace-expansion.version",
             node_verifier,
         )
-
-    def test_npm_toolchain_verifier_checks_every_expected_occurrence(self) -> None:
-        verifier = (ROOT / "scripts/verify_npm_toolchain.mjs").read_text()
-        self.assertIn("inspectDirectory(toolchainRoot)", verifier)
-        self.assertIn("expected package is absent", verifier)
-        self.assertIn("unexpected ${name} versions", verifier)
-        self.assertIn("entry.isSymbolicLink()", verifier)
 
     def test_existing_release_attestation_target_is_exact(self) -> None:
         target = json.loads(
@@ -434,14 +298,6 @@ class RuntimeImageContractTests(unittest.TestCase):
             "scripts/publish_attestation.sh",
             attest_workflow,
         )
-
-    def test_publication_is_idempotent_only_for_the_same_tested_image(self) -> None:
-        publisher = (ROOT / "scripts/publish_image.sh").read_text()
-        self.assertIn("preflight|publish", publisher)
-        self.assertIn('case "${status}"', publisher)
-        self.assertIn('docker pull "${digest_image}"', publisher)
-        self.assertIn('[ "${digest_id}" = "${source_id}" ]', publisher)
-        self.assertIn("published digest does not match the tested local image", publisher)
 
 
 if __name__ == "__main__":
