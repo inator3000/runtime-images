@@ -17,8 +17,8 @@ DEBIAN_VERSION = re.compile(r"^[0-9][A-Za-z0-9.+:~_-]*$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 NPM_REGISTRY = "https://registry.npmjs.org"
-NPM_OVERRIDES = ("tar", "ip-address")
-NPM_VERIFIED_BUNDLED = ("sigstore", "brace-expansion", "picomatch")
+NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
+NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 
 
 def _validate_npm_artifact(
@@ -107,7 +107,8 @@ def load() -> dict[str, object]:
     overrides = node_builder.get("overrides")
     if not isinstance(overrides, dict) or set(overrides) != set(NPM_OVERRIDES):
         raise SystemExit(
-            "node.builder.overrides must define exactly tar and ip-address"
+            "node.builder.overrides must define exactly tar, ip-address, "
+            "and brace-expansion"
         )
     for package in NPM_OVERRIDES:
         _validate_npm_artifact(package, overrides[package])
@@ -117,7 +118,7 @@ def load() -> dict[str, object]:
     ):
         raise SystemExit(
             "node.builder.verifiedBundledDependencies must define exactly "
-            "sigstore, brace-expansion, and picomatch"
+            "sigstore and picomatch"
         )
     for package in NPM_VERIFIED_BUNDLED:
         if not SEMVER.fullmatch(str(bundled.get(package, ""))):
@@ -178,8 +179,10 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(bundled, dict)
     tar_override = overrides["tar"]
     ip_address_override = overrides["ip-address"]
+    brace_expansion_override = overrides["brace-expansion"]
     assert isinstance(tar_override, dict)
     assert isinstance(ip_address_override, dict)
+    assert isinstance(brace_expansion_override, dict)
     npm_version = str(npm["version"])
     node_revision = str(node["revision"])
     evidence_sha256 = hashlib.sha256(
@@ -221,10 +224,16 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "NPM_OVERRIDE_IP_ADDRESS_SHA256": str(
             ip_address_override["sha256"]
         ),
-        "NPM_BUNDLED_SIGSTORE_VERSION": str(bundled["sigstore"]),
-        "NPM_BUNDLED_BRACE_EXPANSION_VERSION": str(
-            bundled["brace-expansion"]
+        "NPM_OVERRIDE_BRACE_EXPANSION_VERSION": str(
+            brace_expansion_override["version"]
         ),
+        "NPM_OVERRIDE_BRACE_EXPANSION_ARTIFACT": str(
+            brace_expansion_override["artifact"]
+        ),
+        "NPM_OVERRIDE_BRACE_EXPANSION_SHA256": str(
+            brace_expansion_override["sha256"]
+        ),
+        "NPM_BUNDLED_SIGSTORE_VERSION": str(bundled["sigstore"]),
         "NPM_BUNDLED_PICOMATCH_VERSION": str(bundled["picomatch"]),
         "NODE_OPENSSL_VERSION": str(node["opensslVersion"]),
         "NODE_CA_BUNDLE_SHA256": str(node["caBundleSha256"]),

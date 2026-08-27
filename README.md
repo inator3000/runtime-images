@@ -44,8 +44,9 @@ is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
 The upstream image's npm 10.9.8 is verified before the stages diverge. Only the
-builder replaces it: npm 12.0.2, `tar` 7.5.21, and `ip-address` 10.3.1 are
-downloaded from exact registry URLs with Dockerfile-level SHA-256 checksums.
+builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1, and
+`brace-expansion` 5.0.9 are downloaded from exact registry URLs with
+Dockerfile-level SHA-256 checksums.
 The manifest and embedded security evidence bind all artifact hashes, while the
 build and post-build verifier reject any stale copy of those packages anywhere
 in npm's bundled dependency tree. Runtime and hybrid targets still remove or

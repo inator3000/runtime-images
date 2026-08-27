@@ -49,11 +49,15 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NPM_OVERRIDE_IP_ADDRESS_SHA256"],
             "ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5",
         )
-        self.assertEqual(resolved["NPM_BUNDLED_SIGSTORE_VERSION"], "5.0.0")
         self.assertEqual(
-            resolved["NPM_BUNDLED_BRACE_EXPANSION_VERSION"],
-            "5.0.7",
+            resolved["NPM_OVERRIDE_BRACE_EXPANSION_VERSION"],
+            "5.0.9",
         )
+        self.assertEqual(
+            resolved["NPM_OVERRIDE_BRACE_EXPANSION_SHA256"],
+            "5d06001fddd25cbee90c96db4dc5b7b57711b984c3141e28d10f143deb52dbaf",
+        )
+        self.assertEqual(resolved["NPM_BUNDLED_SIGSTORE_VERSION"], "5.0.0")
         self.assertEqual(
             resolved["NPM_BUNDLED_PICOMATCH_VERSION"],
             "4.0.5",
@@ -154,7 +158,12 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("$(npm --version)", node_builder)
         self.assertIn("USER root", node_builder)
         manifest_values = values(load())
-        for package in ("NPM", "NPM_OVERRIDE_TAR", "NPM_OVERRIDE_IP_ADDRESS"):
+        for package in (
+            "NPM",
+            "NPM_OVERRIDE_TAR",
+            "NPM_OVERRIDE_IP_ADDRESS",
+            "NPM_OVERRIDE_BRACE_EXPANSION",
+        ):
             self.assertIn(
                 f"ADD --checksum=sha256:{manifest_values[f'{package}_SHA256']}",
                 node_builder,
@@ -165,6 +174,10 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn('"tar=${NPM_OVERRIDE_TAR_VERSION}"', node_builder)
         self.assertIn(
             '"ip-address=${NPM_OVERRIDE_IP_ADDRESS_VERSION}"',
+            node_builder,
+        )
+        self.assertIn(
+            '"brace-expansion=${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}"',
             node_builder,
         )
         self.assertIn("rm -f", node_runtime)
@@ -316,8 +329,9 @@ class RuntimeImageContractTests(unittest.TestCase):
             "NPM_OVERRIDE_TAR_SHA256",
             "NPM_OVERRIDE_IP_ADDRESS_VERSION",
             "NPM_OVERRIDE_IP_ADDRESS_SHA256",
+            "NPM_OVERRIDE_BRACE_EXPANSION_VERSION",
+            "NPM_OVERRIDE_BRACE_EXPANSION_SHA256",
             "NPM_BUNDLED_SIGSTORE_VERSION",
-            "NPM_BUNDLED_BRACE_EXPANSION_VERSION",
             "NPM_BUNDLED_PICOMATCH_VERSION",
         ):
             self.assertIn(f'--build-arg "{argument}=${{{argument}}}"', workflow)
@@ -372,6 +386,10 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
         self.assertIn(
             "ai.misaka.inator.npm.override.ip-address.version",
+            node_verifier,
+        )
+        self.assertIn(
+            "ai.misaka.inator.npm.override.brace-expansion.version",
             node_verifier,
         )
 

@@ -66,6 +66,12 @@ assert_common_node_labels "${python_node_runtime_image}"
 [ "$(label "${node_builder_image}" \
   ai.misaka.inator.npm.override.ip-address.sha256)" = \
   "${NPM_OVERRIDE_IP_ADDRESS_SHA256}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.brace-expansion.version)" = \
+  "${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.brace-expansion.sha256)" = \
+  "${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.node.openssl.version)" = \
   "${NODE_OPENSSL_VERSION}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.security.evidence.sha256)" = \
@@ -114,8 +120,8 @@ docker run --rm \
   expected_npm="$3"
   expected_tar="$4"
   expected_ip_address="$5"
-  expected_sigstore="$6"
-  expected_brace_expansion="$7"
+  expected_brace_expansion="$6"
+  expected_sigstore="$7"
   expected_picomatch="$8"
   expected_openssl="$9"
   expected_evidence="${10}"
@@ -137,8 +143,8 @@ docker run --rm \
   test "$({ sha256sum /etc/ssl/certs/ca-certificates.crt; } | awk '\''{ print $1 }'\'')" = "${expected_ca_bundle}"
 ' sh "${NODE_VERSION}" "${NODE_UPSTREAM_NPM_VERSION}" "${NPM_VERSION}" \
   "${NPM_OVERRIDE_TAR_VERSION}" "${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
+  "${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
   "${NPM_BUNDLED_SIGSTORE_VERSION}" \
-  "${NPM_BUNDLED_BRACE_EXPANSION_VERSION}" \
   "${NPM_BUNDLED_PICOMATCH_VERSION}" "${NODE_OPENSSL_VERSION}" \
   "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}"
 

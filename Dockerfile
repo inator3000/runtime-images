@@ -158,8 +158,9 @@ ARG NPM_OVERRIDE_TAR_VERSION=7.5.21
 ARG NPM_OVERRIDE_TAR_SHA256=bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1
 ARG NPM_OVERRIDE_IP_ADDRESS_VERSION=10.3.1
 ARG NPM_OVERRIDE_IP_ADDRESS_SHA256=ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5
+ARG NPM_OVERRIDE_BRACE_EXPANSION_VERSION=5.0.9
+ARG NPM_OVERRIDE_BRACE_EXPANSION_SHA256=5d06001fddd25cbee90c96db4dc5b7b57711b984c3141e28d10f143deb52dbaf
 ARG NPM_BUNDLED_SIGSTORE_VERSION=5.0.0
-ARG NPM_BUNDLED_BRACE_EXPANSION_VERSION=5.0.7
 ARG NPM_BUNDLED_PICOMATCH_VERSION=4.0.5
 
 USER root
@@ -176,7 +177,9 @@ LABEL org.opencontainers.image.title="inator3000 Node builder" \
       ai.misaka.inator.npm.override.tar.version="${NPM_OVERRIDE_TAR_VERSION}" \
       ai.misaka.inator.npm.override.tar.sha256="${NPM_OVERRIDE_TAR_SHA256}" \
       ai.misaka.inator.npm.override.ip-address.version="${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
-      ai.misaka.inator.npm.override.ip-address.sha256="${NPM_OVERRIDE_IP_ADDRESS_SHA256}"
+      ai.misaka.inator.npm.override.ip-address.sha256="${NPM_OVERRIDE_IP_ADDRESS_SHA256}" \
+      ai.misaka.inator.npm.override.brace-expansion.version="${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
+      ai.misaka.inator.npm.override.brace-expansion.sha256="${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}"
 
 ADD --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1 \
     https://registry.npmjs.org/npm/-/npm-12.0.2.tgz \
@@ -187,6 +190,9 @@ ADD --checksum=sha256:bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed
 ADD --checksum=sha256:ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5 \
     https://registry.npmjs.org/ip-address/-/ip-address-10.3.1.tgz \
     /tmp/ip-address-10.3.1.tgz
+ADD --checksum=sha256:5d06001fddd25cbee90c96db4dc5b7b57711b984c3141e28d10f143deb52dbaf \
+    https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.9.tgz \
+    /tmp/brace-expansion-5.0.9.tgz
 COPY --link=true scripts/verify_npm_toolchain.mjs /tmp/verify_npm_toolchain.mjs
 
 RUN set -eu; \
@@ -197,6 +203,8 @@ RUN set -eu; \
       "${NPM_OVERRIDE_TAR_SHA256}"; \
     test "$(sha256sum /tmp/ip-address-10.3.1.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_IP_ADDRESS_SHA256}"; \
+    test "$(sha256sum /tmp/brace-expansion-5.0.9.tgz | awk '{ print $1 }')" = \
+      "${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}"; \
     npm_root=/usr/local/lib/node_modules/npm; \
     rm -rf "${npm_root}"; \
     mkdir -p "${npm_root}"; \
@@ -212,17 +220,23 @@ RUN set -eu; \
     tar --extract --gzip --file /tmp/ip-address-10.3.1.tgz \
       --directory "${npm_root}/node_modules/ip-address" \
       --strip-components=1 --no-same-owner; \
+    rm -rf "${npm_root}/node_modules/brace-expansion"; \
+    mkdir -p "${npm_root}/node_modules/brace-expansion"; \
+    tar --extract --gzip --file /tmp/brace-expansion-5.0.9.tgz \
+      --directory "${npm_root}/node_modules/brace-expansion" \
+      --strip-components=1 --no-same-owner; \
     node /tmp/verify_npm_toolchain.mjs "${npm_root}" \
       "npm=${NPM_VERSION}" \
       "tar=${NPM_OVERRIDE_TAR_VERSION}" \
       "ip-address=${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
+      "brace-expansion=${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
       "sigstore=${NPM_BUNDLED_SIGSTORE_VERSION}" \
-      "brace-expansion=${NPM_BUNDLED_BRACE_EXPANSION_VERSION}" \
       "picomatch=${NPM_BUNDLED_PICOMATCH_VERSION}"; \
     rm -f \
       /tmp/npm-12.0.2.tgz \
       /tmp/tar-7.5.21.tgz \
       /tmp/ip-address-10.3.1.tgz \
+      /tmp/brace-expansion-5.0.9.tgz \
       /tmp/verify_npm_toolchain.mjs; \
     test "$(node --version)" = "v${NODE_VERSION}"; \
     test "$(npm --version)" = "${NPM_VERSION}"
