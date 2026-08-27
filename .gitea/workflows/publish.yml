@@ -186,7 +186,7 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}"
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}"
             --build-arg "NODE_VERSION=${NODE_VERSION}"
-            --build-arg "NPM_VERSION=${NPM_VERSION}"
+            --build-arg "NODE_UPSTREAM_NPM_VERSION=${NODE_UPSTREAM_NPM_VERSION}"
             --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
             --build-arg "NODE_CA_BUNDLE_SHA256=${NODE_CA_BUNDLE_SHA256}"
             --build-arg "NODE_SECURITY_EVIDENCE_SHA256=${NODE_SECURITY_EVIDENCE_SHA256}"
@@ -205,6 +205,15 @@ jobs:
             --sbom=true \
             "${common_node_build_args[@]}" \
             --build-arg "NODE_BUILDER_VERSION=${NODE_BUILDER_VERSION}" \
+            --build-arg "NPM_VERSION=${NPM_VERSION}" \
+            --build-arg "NPM_SHA256=${NPM_SHA256}" \
+            --build-arg "NPM_OVERRIDE_TAR_VERSION=${NPM_OVERRIDE_TAR_VERSION}" \
+            --build-arg "NPM_OVERRIDE_TAR_SHA256=${NPM_OVERRIDE_TAR_SHA256}" \
+            --build-arg "NPM_OVERRIDE_IP_ADDRESS_VERSION=${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
+            --build-arg "NPM_OVERRIDE_IP_ADDRESS_SHA256=${NPM_OVERRIDE_IP_ADDRESS_SHA256}" \
+            --build-arg "NPM_BUNDLED_SIGSTORE_VERSION=${NPM_BUNDLED_SIGSTORE_VERSION}" \
+            --build-arg "NPM_BUNDLED_BRACE_EXPANSION_VERSION=${NPM_BUNDLED_BRACE_EXPANSION_VERSION}" \
+            --build-arg "NPM_BUNDLED_PICOMATCH_VERSION=${NPM_BUNDLED_PICOMATCH_VERSION}" \
             --tag "${node_builder_image}" \
             .
           docker build \

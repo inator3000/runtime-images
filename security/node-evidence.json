@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "node": {
     "version": "22.23.2",
     "upstreamImage": "node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5",
@@ -10,8 +10,32 @@
     }
   },
   "npm": {
-    "version": "10.9.8",
-    "builderOnly": true
+    "upstreamVersion": "10.9.8",
+    "builderOnly": true,
+    "builder": {
+      "npm": {
+        "version": "12.0.2",
+        "artifact": "https://registry.npmjs.org/npm/-/npm-12.0.2.tgz",
+        "sha256": "5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1"
+      },
+      "overrides": {
+        "tar": {
+          "version": "7.5.21",
+          "artifact": "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz",
+          "sha256": "bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1"
+        },
+        "ip-address": {
+          "version": "10.3.1",
+          "artifact": "https://registry.npmjs.org/ip-address/-/ip-address-10.3.1.tgz",
+          "sha256": "ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5"
+        }
+      },
+      "verifiedBundledDependencies": {
+        "sigstore": "5.0.0",
+        "brace-expansion": "5.0.7",
+        "picomatch": "4.0.5"
+      }
+    }
   },
   "runtime": {
     "uid": 10001,

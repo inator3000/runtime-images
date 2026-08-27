@@ -5,8 +5,8 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 - `python-runtime`: patched CPython, CA roots, standard environment and UID/GID
   `10001`, without `pip`, `uv`, compilers or build tooling.
 - `python-builder`: the same patched CPython ABI plus an exact `uv` version.
-- `node-builder`: Node 22.23.2 with npm 10.9.8 for every frontend and Node
-  dependency build.
+- `node-builder`: Node 22.23.2 with checksum-pinned npm 12.0.2 and exact
+  security overrides for every frontend and Node dependency build.
 - `node-runtime`: Node 22.23.2, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
 - `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
@@ -43,10 +43,18 @@ Python source image without installing apt OpenSSL packages. Every Node target
 is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
+The upstream image's npm 10.9.8 is verified before the stages diverge. Only the
+builder replaces it: npm 12.0.2, `tar` 7.5.21, and `ip-address` 10.3.1 are
+downloaded from exact registry URLs with Dockerfile-level SHA-256 checksums.
+The manifest and embedded security evidence bind all artifact hashes, while the
+build and post-build verifier reject any stale copy of those packages anywhere
+in npm's bundled dependency tree. Runtime and hybrid targets still remove or
+omit every package manager and do not fetch these builder-only artifacts.
+
 The first Node release publishes these immutable tags; the release summary
 provides the digest that must be appended to each consumer reference:
 
-- `gitea.misaka.ai/inator3000/node-builder:22.23.2-npm10.9.8-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-builder:22.23.2-npm12.0.2-r1@sha256:<digest>`
 - `gitea.misaka.ai/inator3000/node-runtime:22.23.2-r1@sha256:<digest>`
 - `gitea.misaka.ai/inator3000/python-node-runtime:python3.14.6-r2-node22.23.2-r1@sha256:<digest>`
 

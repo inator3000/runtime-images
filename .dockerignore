@@ -3,4 +3,5 @@
 .ci
 README.md
 tests
-scripts
+scripts/*
+!scripts/verify_npm_toolchain.mjs

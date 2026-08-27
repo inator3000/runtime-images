@@ -30,7 +30,34 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r2")
         self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.6-r2")
         self.assertEqual(resolved["NODE_VERSION"], "22.23.2")
-        self.assertEqual(resolved["NPM_VERSION"], "10.9.8")
+        self.assertEqual(resolved["NODE_UPSTREAM_NPM_VERSION"], "10.9.8")
+        self.assertEqual(resolved["NPM_VERSION"], "12.0.2")
+        self.assertEqual(
+            resolved["NPM_SHA256"],
+            "5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1",
+        )
+        self.assertEqual(resolved["NPM_OVERRIDE_TAR_VERSION"], "7.5.21")
+        self.assertEqual(
+            resolved["NPM_OVERRIDE_TAR_SHA256"],
+            "bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1",
+        )
+        self.assertEqual(
+            resolved["NPM_OVERRIDE_IP_ADDRESS_VERSION"],
+            "10.3.1",
+        )
+        self.assertEqual(
+            resolved["NPM_OVERRIDE_IP_ADDRESS_SHA256"],
+            "ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5",
+        )
+        self.assertEqual(resolved["NPM_BUNDLED_SIGSTORE_VERSION"], "5.0.0")
+        self.assertEqual(
+            resolved["NPM_BUNDLED_BRACE_EXPANSION_VERSION"],
+            "5.0.7",
+        )
+        self.assertEqual(
+            resolved["NPM_BUNDLED_PICOMATCH_VERSION"],
+            "4.0.5",
+        )
         self.assertEqual(resolved["NODE_OPENSSL_VERSION"], "3.5.7")
         self.assertEqual(
             resolved["NODE_CA_BUNDLE_SHA256"],
@@ -40,7 +67,7 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r1")
         self.assertEqual(
             resolved["NODE_BUILDER_TAG"],
-            "22.23.2-npm10.9.8-r1",
+            "22.23.2-npm12.0.2-r1",
         )
         self.assertEqual(
             resolved["PYTHON_NODE_RUNTIME_TAG"],
@@ -123,8 +150,23 @@ class RuntimeImageContractTests(unittest.TestCase):
             1,
         )
         self.assertIn("process.versions.openssl", node_base)
+        self.assertIn("NODE_UPSTREAM_NPM_VERSION", node_base)
         self.assertIn("$(npm --version)", node_builder)
         self.assertIn("USER root", node_builder)
+        manifest_values = values(load())
+        for package in ("NPM", "NPM_OVERRIDE_TAR", "NPM_OVERRIDE_IP_ADDRESS"):
+            self.assertIn(
+                f"ADD --checksum=sha256:{manifest_values[f'{package}_SHA256']}",
+                node_builder,
+            )
+            self.assertIn(manifest_values[f"{package}_ARTIFACT"], node_builder)
+        self.assertIn("verify_npm_toolchain.mjs", node_builder)
+        self.assertIn('"npm=${NPM_VERSION}"', node_builder)
+        self.assertIn('"tar=${NPM_OVERRIDE_TAR_VERSION}"', node_builder)
+        self.assertIn(
+            '"ip-address=${NPM_OVERRIDE_IP_ADDRESS_VERSION}"',
+            node_builder,
+        )
         self.assertIn("rm -f", node_runtime)
         self.assertIn("/usr/local/bin/npm", node_runtime)
         self.assertIn("USER 10001:10001", node_runtime)
@@ -145,7 +187,7 @@ class RuntimeImageContractTests(unittest.TestCase):
             (ROOT / "security/node-evidence.json").read_text()
         )
         manifest = json.loads((ROOT / "versions.json").read_text())
-        self.assertEqual(evidence["schemaVersion"], 1)
+        self.assertEqual(evidence["schemaVersion"], 2)
         self.assertEqual(evidence["node"]["version"], manifest["node"]["version"])
         self.assertEqual(
             evidence["node"]["upstreamImage"],
@@ -159,7 +201,14 @@ class RuntimeImageContractTests(unittest.TestCase):
             "sourceImage": manifest["python"]["image"],
             "sha256": manifest["node"]["caBundleSha256"],
         })
-        self.assertEqual(evidence["npm"]["version"], manifest["node"]["npmVersion"])
+        self.assertEqual(
+            evidence["npm"]["upstreamVersion"],
+            manifest["node"]["upstreamNpmVersion"],
+        )
+        self.assertEqual(
+            evidence["npm"]["builder"],
+            manifest["node"]["builder"],
+        )
         self.assertTrue(evidence["npm"]["builderOnly"])
         self.assertEqual(evidence["runtime"]["uid"], 10001)
         self.assertEqual(evidence["runtime"]["gid"], 10001)
@@ -259,6 +308,19 @@ class RuntimeImageContractTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
         self.assertIn("scripts/publish_attestation.sh", workflow)
         self.assertIn("scripts/verify_node_images.sh", workflow)
+        for argument in (
+            "NODE_UPSTREAM_NPM_VERSION",
+            "NPM_VERSION",
+            "NPM_SHA256",
+            "NPM_OVERRIDE_TAR_VERSION",
+            "NPM_OVERRIDE_TAR_SHA256",
+            "NPM_OVERRIDE_IP_ADDRESS_VERSION",
+            "NPM_OVERRIDE_IP_ADDRESS_SHA256",
+            "NPM_BUNDLED_SIGSTORE_VERSION",
+            "NPM_BUNDLED_BRACE_EXPANSION_VERSION",
+            "NPM_BUNDLED_PICOMATCH_VERSION",
+        ):
+            self.assertIn(f'--build-arg "{argument}=${{{argument}}}"', workflow)
         self.assertEqual(workflow.count("--provenance=mode=max"), 5)
         self.assertEqual(workflow.count("--sbom=true"), 5)
         for image in (
@@ -302,6 +364,23 @@ class RuntimeImageContractTests(unittest.TestCase):
             "sh \"${OPENSSL_DEBIAN_VERSION}\" '${Version}'",
             verifier,
         )
+        node_verifier = (ROOT / "scripts/verify_node_images.sh").read_text()
+        self.assertIn("verify_npm_toolchain.mjs", node_verifier)
+        self.assertIn(
+            "ai.misaka.inator.npm.override.tar.version",
+            node_verifier,
+        )
+        self.assertIn(
+            "ai.misaka.inator.npm.override.ip-address.version",
+            node_verifier,
+        )
+
+    def test_npm_toolchain_verifier_checks_every_expected_occurrence(self) -> None:
+        verifier = (ROOT / "scripts/verify_npm_toolchain.mjs").read_text()
+        self.assertIn("inspectDirectory(toolchainRoot)", verifier)
+        self.assertIn("expected package is absent", verifier)
+        self.assertIn("unexpected ${name} versions", verifier)
+        self.assertIn("entry.isSymbolicLink()", verifier)
 
     def test_existing_release_attestation_target_is_exact(self) -> None:
         target = json.loads(

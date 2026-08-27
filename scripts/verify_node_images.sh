@@ -28,6 +28,8 @@ assert_common_node_labels() {
     "${expected_revision}" ]
   [ "$(label "${image}" ai.misaka.inator.node.version)" = \
     "${NODE_VERSION}" ]
+  [ "$(label "${image}" ai.misaka.inator.node.upstream-npm.version)" = \
+    "${NODE_UPSTREAM_NPM_VERSION}" ]
   [ "$(label "${image}" ai.misaka.inator.node.ca-bundle.sha256)" = \
     "${NODE_CA_BUNDLE_SHA256}" ]
 }
@@ -50,6 +52,20 @@ assert_common_node_labels "${python_node_runtime_image}"
   "node-builder" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.npm.version)" = \
   "${NPM_VERSION}" ]
+[ "$(label "${node_builder_image}" ai.misaka.inator.npm.sha256)" = \
+  "${NPM_SHA256}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.tar.version)" = \
+  "${NPM_OVERRIDE_TAR_VERSION}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.tar.sha256)" = \
+  "${NPM_OVERRIDE_TAR_SHA256}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.ip-address.version)" = \
+  "${NPM_OVERRIDE_IP_ADDRESS_VERSION}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.ip-address.sha256)" = \
+  "${NPM_OVERRIDE_IP_ADDRESS_SHA256}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.node.openssl.version)" = \
   "${NODE_OPENSSL_VERSION}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.security.evidence.sha256)" = \
@@ -89,19 +105,41 @@ for image in "${node_runtime_image}" "${python_node_runtime_image}"; do
     "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}"
 done
 
-docker run --rm --entrypoint sh "${node_builder_image}" -ec '
+docker run --rm \
+  --mount \
+  "type=bind,source=${PWD}/scripts/verify_npm_toolchain.mjs,target=/tmp/verify_npm_toolchain.mjs,readonly" \
+  --entrypoint sh "${node_builder_image}" -ec '
   expected_node="$1"
-  expected_npm="$2"
-  expected_openssl="$3"
-  expected_evidence="$4"
-  expected_ca_bundle="$5"
+  expected_upstream_npm="$2"
+  expected_npm="$3"
+  expected_tar="$4"
+  expected_ip_address="$5"
+  expected_sigstore="$6"
+  expected_brace_expansion="$7"
+  expected_picomatch="$8"
+  expected_openssl="$9"
+  expected_evidence="${10}"
+  expected_ca_bundle="${11}"
   test "$(node --version)" = "v${expected_node}"
+  test "${expected_upstream_npm}" != "${expected_npm}"
   test "$(npm --version)" = "${expected_npm}"
+  node /tmp/verify_npm_toolchain.mjs \
+    /usr/local/lib/node_modules/npm \
+    "npm=${expected_npm}" \
+    "tar=${expected_tar}" \
+    "ip-address=${expected_ip_address}" \
+    "sigstore=${expected_sigstore}" \
+    "brace-expansion=${expected_brace_expansion}" \
+    "picomatch=${expected_picomatch}"
   test "$(node -p '\''process.versions.openssl'\'')" = "${expected_openssl}"
   test -r /etc/ssl/certs/ca-certificates.crt
   test "$({ sha256sum /usr/share/inator3000/security/node-evidence.json; } | awk '\''{ print $1 }'\'')" = "${expected_evidence}"
   test "$({ sha256sum /etc/ssl/certs/ca-certificates.crt; } | awk '\''{ print $1 }'\'')" = "${expected_ca_bundle}"
-' sh "${NODE_VERSION}" "${NPM_VERSION}" "${NODE_OPENSSL_VERSION}" \
+' sh "${NODE_VERSION}" "${NODE_UPSTREAM_NPM_VERSION}" "${NPM_VERSION}" \
+  "${NPM_OVERRIDE_TAR_VERSION}" "${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
+  "${NPM_BUNDLED_SIGSTORE_VERSION}" \
+  "${NPM_BUNDLED_BRACE_EXPANSION_VERSION}" \
+  "${NPM_BUNDLED_PICOMATCH_VERSION}" "${NODE_OPENSSL_VERSION}" \
   "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}"
 
 docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
