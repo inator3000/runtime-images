@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+node_runtime_image="${1:?Node runtime image is required}"
+node_builder_image="${2:?Node builder image is required}"
+python_node_runtime_image="${3:?Python + Node runtime image is required}"
+expected_revision="${4:?image revision is required}"
+
+case "${expected_revision}" in
+  *[!0-9a-f]*|'') echo "revision must be a lowercase commit SHA" >&2; exit 1 ;;
+esac
+[ "${#expected_revision}" -eq 40 ] || {
+  echo "revision must be a full commit SHA" >&2
+  exit 1
+}
+
+eval "$(python3 scripts/manifest.py shell)"
+
+label() {
+  docker image inspect \
+    --format "{{ index .Config.Labels \"$2\" }}" \
+    "$1"
+}
+
+assert_common_node_labels() {
+  local image="$1"
+  [ "$(label "${image}" org.opencontainers.image.revision)" = \
+    "${expected_revision}" ]
+  [ "$(label "${image}" ai.misaka.inator.node.version)" = \
+    "${NODE_VERSION}" ]
+  [ "$(label "${image}" ai.misaka.inator.node.ca-bundle.sha256)" = \
+    "${NODE_CA_BUNDLE_SHA256}" ]
+}
+
+assert_common_node_labels "${node_runtime_image}"
+assert_common_node_labels "${node_builder_image}"
+assert_common_node_labels "${python_node_runtime_image}"
+
+[ "$(label "${node_runtime_image}" org.opencontainers.image.version)" = \
+  "${NODE_RUNTIME_VERSION}" ]
+[ "$(label "${node_runtime_image}" ai.misaka.inator.runtime.kind)" = \
+  "node-runtime" ]
+[ "$(label "${node_runtime_image}" ai.misaka.inator.node.openssl.version)" = \
+  "${NODE_OPENSSL_VERSION}" ]
+[ "$(label "${node_runtime_image}" ai.misaka.inator.security.evidence.sha256)" = \
+  "${NODE_SECURITY_EVIDENCE_SHA256}" ]
+[ "$(label "${node_builder_image}" org.opencontainers.image.version)" = \
+  "${NODE_BUILDER_VERSION}" ]
+[ "$(label "${node_builder_image}" ai.misaka.inator.runtime.kind)" = \
+  "node-builder" ]
+[ "$(label "${node_builder_image}" ai.misaka.inator.npm.version)" = \
+  "${NPM_VERSION}" ]
+[ "$(label "${node_builder_image}" ai.misaka.inator.node.openssl.version)" = \
+  "${NODE_OPENSSL_VERSION}" ]
+[ "$(label "${node_builder_image}" ai.misaka.inator.security.evidence.sha256)" = \
+  "${NODE_SECURITY_EVIDENCE_SHA256}" ]
+[ "$(docker image inspect --format '{{.Config.User}}' \
+  "${node_builder_image}")" = "root" ]
+[ "$(label "${python_node_runtime_image}" org.opencontainers.image.version)" = \
+  "${PYTHON_NODE_RUNTIME_VERSION}" ]
+[ "$(label "${python_node_runtime_image}" ai.misaka.inator.runtime.kind)" = \
+  "python-node-runtime" ]
+[ "$(label "${python_node_runtime_image}" \
+  ai.misaka.inator.node.openssl.version)" = "${NODE_OPENSSL_VERSION}" ]
+[ "$(label "${python_node_runtime_image}" \
+  ai.misaka.inator.security.node-evidence.sha256)" = \
+  "${NODE_SECURITY_EVIDENCE_SHA256}" ]
+
+for image in "${node_runtime_image}" "${python_node_runtime_image}"; do
+  [ "$(docker image inspect --format '{{.Config.User}}' "${image}")" = \
+    "10001:10001" ]
+  docker run --rm --entrypoint sh "${image}" -ec '
+    expected_node="$1"
+    expected_openssl="$2"
+    expected_evidence="$3"
+    expected_ca_bundle="$4"
+    test "$(node --version)" = "v${expected_node}"
+    test "$(node -p '\''process.versions.openssl'\'')" = "${expected_openssl}"
+    test "$(id -u)" = 10001
+    test "$(id -g)" = 10001
+    test "$({ sha256sum /usr/share/inator3000/security/node-evidence.json; } | awk '\''{ print $1 }'\'')" = "${expected_evidence}"
+    test "$({ sha256sum /etc/ssl/certs/ca-certificates.crt; } | awk '\''{ print $1 }'\'')" = "${expected_ca_bundle}"
+    ! command -v corepack
+    ! command -v npm
+    ! command -v npx
+    ! command -v yarn
+    ! command -v yarnpkg
+  ' sh "${NODE_VERSION}" "${NODE_OPENSSL_VERSION}" \
+    "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}"
+done
+
+docker run --rm --entrypoint sh "${node_builder_image}" -ec '
+  expected_node="$1"
+  expected_npm="$2"
+  expected_openssl="$3"
+  expected_evidence="$4"
+  expected_ca_bundle="$5"
+  test "$(node --version)" = "v${expected_node}"
+  test "$(npm --version)" = "${expected_npm}"
+  test "$(node -p '\''process.versions.openssl'\'')" = "${expected_openssl}"
+  test -r /etc/ssl/certs/ca-certificates.crt
+  test "$({ sha256sum /usr/share/inator3000/security/node-evidence.json; } | awk '\''{ print $1 }'\'')" = "${expected_evidence}"
+  test "$({ sha256sum /etc/ssl/certs/ca-certificates.crt; } | awk '\''{ print $1 }'\'')" = "${expected_ca_bundle}"
+' sh "${NODE_VERSION}" "${NPM_VERSION}" "${NODE_OPENSSL_VERSION}" \
+  "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}"
+
+docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
+  test "$(python --version)" = "Python $1"
+  ! command -v pip
+  ! command -v uv
+' sh "${PYTHON_VERSION}"

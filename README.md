@@ -1,30 +1,62 @@
 # inator3000 runtime images
 
-Shared, digest-pinned Python images for the inator3000 fleet:
+Shared, digest-pinned Python and Node images for the inator3000 fleet:
 
 - `python-runtime`: patched CPython, CA roots, standard environment and UID/GID
   `10001`, without `pip`, `uv`, compilers or build tooling.
 - `python-builder`: the same patched CPython ABI plus an exact `uv` version.
+- `node-builder`: Node 22.23.1 with npm 10.9.8 for every frontend and Node
+  dependency build.
+- `node-runtime`: Node 22.23.1, CA roots and UID/GID `10001`, with npm, npx,
+  Corepack and Yarn removed.
+- `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
+  is the final-image base for Steaminator, whose Python service invokes its
+  Steam helper scripts as child processes.
 
-Both targets also install and verify the exact Debian security build of
+Both Python targets also install and verify the exact Debian security build of
 `libssl3t64`, `openssl`, and `openssl-provider-legacy` declared in
 `versions.json`. The shared stage upgrades all three packages atomically, so
 the runtime and builder retain identical OpenSSL userspace.
 
 `versions.json` is the single release manifest. A release is published only from
-the matching immutable tag (`python-<python-version>-r<revision>`). Consumers
-must authenticate to the private registry and pin the registry digest, never
-the mutable tag. Publication is serialized and can resume only when an existing
-tag resolves to the exact image that passed the same commit's gates.
+the matching immutable tag: `python-<python-version>-r<revision>` for Python or
+`node-<node-version>-r<revision>` for Node. Consumers must authenticate to the
+private registry and pin the registry digest, never a tag alone. Publication is
+serialized and can resume only when an existing tag resolves to the exact image
+that passed the same commit's gates.
 
 The base OpenVEX and source-hash evidence describe CPython remediation. Final
 application images are still scanned independently by `ci-kit`; application
 dependencies and app-specific exceptions do not belong here.
 
-Both targets carry digest-bound BuildKit provenance and SBOM attestations. The
-runtime also embeds read-only backport evidence, removes `pip`/`ensurepip`, and
-defaults to UID/GID `10001`. The builder installs only the exact `uv` wheel
-allowed by the manifest's SHA-256.
+Every published target carries digest-bound BuildKit provenance and an SBOM.
+The Python runtime also embeds read-only backport evidence, removes
+`pip`/`ensurepip`, and defaults to UID/GID `10001`. The Python builder installs
+only the exact `uv` wheel allowed by the manifest's SHA-256.
+
+The Node targets use the fleet's existing multi-architecture upstream pin,
+`node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3`.
+The embedded Node OpenSSL version is checked as exactly `3.5.7` at build and
+runtime verification. The upstream slim image has no system CA bundle, so the
+Node targets copy the exact hashed bundle from the manifest's digest-pinned
+Python source image without installing apt OpenSSL packages. Every Node target
+is built with maximum provenance and an SBOM, then scanned using the same
+blocking fixable High/Critical policy as the Python targets.
+
+The first Node release publishes these immutable tags; the release summary
+provides the digest that must be appended to each consumer reference:
+
+- `gitea.misaka.ai/inator3000/node-builder:22.23.1-npm10.9.8-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-runtime:22.23.1-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/python-node-runtime:python3.14.6-r2-node22.23.1-r1@sha256:<digest>`
+
+All ten frontend build stages consume `node-builder`. Steaminator additionally
+uses `node-builder` to lock its helper dependencies and
+`python-node-runtime` for the final service image. This removes both apt-based
+Node/npm installation paths without splitting the existing Python/Node process
+boundary prematurely. `node-runtime` is available for a standalone worker but
+must not be substituted for the hybrid image while the helpers remain Python
+subprocesses.
 
 The runtime OpenVEX is also published as a Cosign-signed, digest-bound in-toto
 attestation. Gitea does not expose OCI referrers, so the exact-pinned Cosign

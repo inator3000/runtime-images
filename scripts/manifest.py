@@ -20,11 +20,12 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 def load() -> dict[str, object]:
     document = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    if document.get("schemaVersion") != 1:
-        raise SystemExit("versions.json schemaVersion must be 1")
+    if document.get("schemaVersion") != 2:
+        raise SystemExit("versions.json schemaVersion must be 2")
     python = document.get("python")
     uv = document.get("uv")
     openssl = document.get("openssl")
+    node = document.get("node")
     ci_kit = document.get("ciKit")
     cosign = document.get("cosign")
     grype = document.get("grype")
@@ -32,9 +33,10 @@ def load() -> dict[str, object]:
         not isinstance(python, dict)
         or not isinstance(uv, dict)
         or not isinstance(openssl, dict)
+        or not isinstance(node, dict)
     ):
         raise SystemExit(
-            "versions.json must define python, uv, and openssl objects"
+            "versions.json must define python, uv, openssl, and node objects"
         )
     if (
         not isinstance(ci_kit, dict)
@@ -57,6 +59,19 @@ def load() -> dict[str, object]:
     revision = document.get("revision")
     if not isinstance(revision, int) or revision < 1:
         raise SystemExit("revision must be a positive integer")
+    if not SEMVER.fullmatch(str(node.get("version", ""))):
+        raise SystemExit("node.version must be an exact semantic version")
+    if not SEMVER.fullmatch(str(node.get("npmVersion", ""))):
+        raise SystemExit("node.npmVersion must be an exact semantic version")
+    if not SEMVER.fullmatch(str(node.get("opensslVersion", ""))):
+        raise SystemExit("node.opensslVersion must be an exact semantic version")
+    if not SHA256.fullmatch(str(node.get("caBundleSha256", ""))):
+        raise SystemExit("node.caBundleSha256 must be a full lowercase digest")
+    if not SHA256_IMAGE.fullmatch(str(node.get("image", ""))):
+        raise SystemExit("node.image must be digest-pinned")
+    node_revision = node.get("revision")
+    if not isinstance(node_revision, int) or node_revision < 1:
+        raise SystemExit("node.revision must be a positive integer")
     if not COMMIT.fullmatch(str(ci_kit.get("revision", ""))):
         raise SystemExit("ciKit.revision must be a full commit SHA")
     cosign_image = str(cosign.get("image", ""))
@@ -84,12 +99,14 @@ def values(document: dict[str, object]) -> dict[str, str]:
     python = document["python"]
     uv = document["uv"]
     openssl = document["openssl"]
+    node = document["node"]
     ci_kit = document["ciKit"]
     cosign = document["cosign"]
     grype = document["grype"]
     assert isinstance(python, dict)
     assert isinstance(uv, dict)
     assert isinstance(openssl, dict)
+    assert isinstance(node, dict)
     assert isinstance(ci_kit, dict)
     assert isinstance(cosign, dict)
     assert isinstance(grype, dict)
@@ -97,8 +114,14 @@ def values(document: dict[str, object]) -> dict[str, str]:
     uv_version = str(uv["version"])
     uv_sha256 = str(uv["sha256"])
     revision = str(document["revision"])
+    node_version = str(node["version"])
+    npm_version = str(node["npmVersion"])
+    node_revision = str(node["revision"])
     evidence_sha256 = hashlib.sha256(
         (ROOT / "security/evidence.json").read_bytes()
+    ).hexdigest()
+    node_evidence_sha256 = hashlib.sha256(
+        (ROOT / "security/node-evidence.json").read_bytes()
     ).hexdigest()
     return {
         "PYTHON_VERSION": python_version,
@@ -108,11 +131,37 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "OPENSSL_DEBIAN_VERSION": str(openssl["debianVersion"]),
         "SECURITY_EVIDENCE_SHA256": evidence_sha256,
         "BASE_REVISION": revision,
+        "PYTHON_REVISION": revision,
         "RUNTIME_VERSION": f"{python_version}-r{revision}",
         "BUILDER_VERSION": f"{python_version}-uv{uv_version}-r{revision}",
         "RELEASE_TAG": f"python-{python_version}-r{revision}",
+        "PYTHON_RELEASE_TAG": f"python-{python_version}-r{revision}",
         "RUNTIME_TAG": f"{python_version}-r{revision}",
         "BUILDER_TAG": f"{python_version}-uv{uv_version}-r{revision}",
+        "NODE_VERSION": node_version,
+        "NODE_IMAGE": str(node["image"]),
+        "NPM_VERSION": npm_version,
+        "NODE_OPENSSL_VERSION": str(node["opensslVersion"]),
+        "NODE_CA_BUNDLE_SHA256": str(node["caBundleSha256"]),
+        "NODE_REVISION": node_revision,
+        "NODE_SECURITY_EVIDENCE_SHA256": node_evidence_sha256,
+        "NODE_RELEASE_TAG": f"node-{node_version}-r{node_revision}",
+        "NODE_RUNTIME_VERSION": f"{node_version}-r{node_revision}",
+        "NODE_BUILDER_VERSION": (
+            f"{node_version}-npm{npm_version}-r{node_revision}"
+        ),
+        "NODE_RUNTIME_TAG": f"{node_version}-r{node_revision}",
+        "NODE_BUILDER_TAG": (
+            f"{node_version}-npm{npm_version}-r{node_revision}"
+        ),
+        "PYTHON_NODE_RUNTIME_VERSION": (
+            f"python{python_version}-r{revision}-"
+            f"node{node_version}-r{node_revision}"
+        ),
+        "PYTHON_NODE_RUNTIME_TAG": (
+            f"python{python_version}-r{revision}-"
+            f"node{node_version}-r{node_revision}"
+        ),
         "CI_KIT_REVISION": str(ci_kit["revision"]),
         "COSIGN_IMAGE": str(cosign["image"]),
         "COSIGN_PUBLIC_KEY_SHA256": str(cosign["publicKeySha256"]),
@@ -124,7 +173,18 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "format",
-        choices=("json", "shell", "release-tag", "runtime-tag", "builder-tag"),
+        choices=(
+            "json",
+            "shell",
+            "release-tag",
+            "runtime-tag",
+            "builder-tag",
+            "python-release-tag",
+            "node-release-tag",
+            "node-runtime-tag",
+            "node-builder-tag",
+            "python-node-runtime-tag",
+        ),
     )
     args = parser.parse_args()
     resolved = values(load())
@@ -135,12 +195,20 @@ def main() -> None:
             if not re.fullmatch(r"[A-Za-z0-9_./:@+~-]+", value):
                 raise SystemExit(f"{key} contains unsafe shell characters")
             print(f"{key}={value}")
-    elif args.format == "release-tag":
+    elif args.format in {"release-tag", "python-release-tag"}:
         print(resolved["RELEASE_TAG"])
     elif args.format == "runtime-tag":
         print(resolved["RUNTIME_TAG"])
-    else:
+    elif args.format == "builder-tag":
         print(resolved["BUILDER_TAG"])
+    elif args.format == "node-release-tag":
+        print(resolved["NODE_RELEASE_TAG"])
+    elif args.format == "node-runtime-tag":
+        print(resolved["NODE_RUNTIME_TAG"])
+    elif args.format == "node-builder-tag":
+        print(resolved["NODE_BUILDER_TAG"])
+    else:
+        print(resolved["PYTHON_NODE_RUNTIME_TAG"])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "python": {
     "version": "3.14.6",
     "image": "python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6"
@@ -12,8 +12,16 @@
     "debianVersion": "3.5.7-1~deb13u2"
   },
   "revision": 2,
+  "node": {
+    "version": "22.23.1",
+    "npmVersion": "10.9.8",
+    "opensslVersion": "3.5.7",
+    "caBundleSha256": "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
+    "image": "node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3",
+    "revision": 1
+  },
   "ciKit": {
-    "revision": "f2b4b300655e00add98ad4c6c829f59380ab0be0"
+    "revision": "e91719b74c474576aa3aa0853061b90202b6d51e"
   },
   "cosign": {
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",

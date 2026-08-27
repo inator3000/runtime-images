@@ -1,4 +1,4 @@
-name: Validate and publish Python base images
+name: Validate and publish shared runtime images
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
     tags:
       - "python-*"
+      - "node-*"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   images:
     runs-on: inator-dev
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - name: Check out exact source and ci-kit revisions
         shell: bash
@@ -105,19 +106,31 @@ jobs:
           python3 -m compileall -q patches scripts tests
           bash -n \
             scripts/verify_images.sh \
+            scripts/verify_node_images.sh \
             scripts/publish_image.sh \
             scripts/publish_attestation.sh
 
       - name: Verify immutable release tag
-        if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
         shell: bash
         env:
           RELEASE_REF: ${{ gitea.ref }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          expected_tag="$(python3 scripts/manifest.py release-tag)"
           actual_tag="${RELEASE_REF#refs/tags/}"
+          case "${actual_tag}" in
+            python-*)
+              expected_tag="$(python3 scripts/manifest.py python-release-tag)"
+              ;;
+            node-*)
+              expected_tag="$(python3 scripts/manifest.py node-release-tag)"
+              ;;
+            *)
+              echo "Unsupported runtime image release tag: ${actual_tag}" >&2
+              exit 1
+              ;;
+          esac
           test "${actual_tag}" = "${expected_tag}" || {
             echo "Release tag ${actual_tag} does not match ${expected_tag}" >&2
             exit 1
@@ -127,7 +140,7 @@ jobs:
             exit 1
           }
 
-      - name: Build runtime and builder targets
+      - name: Build Python runtime and builder targets
         shell: bash
         run: |
           set -euo pipefail
@@ -159,6 +172,57 @@ jobs:
             --tag "${builder_image}" \
             .
           scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
+
+      - name: Build Node runtime, builder and hybrid targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          node_runtime_image="node-runtime:sha-${GITHUB_SHA}"
+          node_builder_image="node-builder:sha-${GITHUB_SHA}"
+          python_node_runtime_image="python-node-runtime:sha-${GITHUB_SHA}"
+          common_node_build_args=(
+            --build-arg "NODE_IMAGE=${NODE_IMAGE}"
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}"
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}"
+            --build-arg "NODE_VERSION=${NODE_VERSION}"
+            --build-arg "NPM_VERSION=${NPM_VERSION}"
+            --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
+            --build-arg "NODE_CA_BUNDLE_SHA256=${NODE_CA_BUNDLE_SHA256}"
+            --build-arg "NODE_SECURITY_EVIDENCE_SHA256=${NODE_SECURITY_EVIDENCE_SHA256}"
+          )
+          docker build \
+            --target node-runtime \
+            --provenance=mode=max \
+            --sbom=true \
+            "${common_node_build_args[@]}" \
+            --build-arg "NODE_RUNTIME_VERSION=${NODE_RUNTIME_VERSION}" \
+            --tag "${node_runtime_image}" \
+            .
+          docker build \
+            --target node-builder \
+            --provenance=mode=max \
+            --sbom=true \
+            "${common_node_build_args[@]}" \
+            --build-arg "NODE_BUILDER_VERSION=${NODE_BUILDER_VERSION}" \
+            --tag "${node_builder_image}" \
+            .
+          docker build \
+            --target python-node-runtime \
+            --provenance=mode=max \
+            --sbom=true \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+            "${common_node_build_args[@]}" \
+            --build-arg "PYTHON_NODE_RUNTIME_VERSION=${PYTHON_NODE_RUNTIME_VERSION}" \
+            --tag "${python_node_runtime_image}" \
+            .
+          scripts/verify_node_images.sh \
+            "${node_runtime_image}" \
+            "${node_builder_image}" \
+            "${python_node_runtime_image}" \
+            "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
         shell: bash
@@ -192,7 +256,53 @@ jobs:
           cd "${SOURCE_ROOT}"
           bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
 
-      - name: Publish immutable digest-addressed images
+      - name: Scan exact Node runtime image
+        shell: bash
+        env:
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: node-runtime:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.NODE_RUNTIME_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Scan exact Node builder image
+        shell: bash
+        env:
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: node-builder:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.NODE_BUILDER_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Scan exact Python + Node runtime image
+        shell: bash
+        env:
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: python-node-runtime:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Publish immutable Python digest-addressed images
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
         env:
@@ -248,6 +358,64 @@ jobs:
             echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Publish immutable Node digest-addressed images
+        if: ${{ startsWith(gitea.ref, 'refs/tags/node-') }}
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          scripts/publish_image.sh \
+            "node-runtime:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/node-runtime" \
+            "${NODE_RUNTIME_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          scripts/publish_image.sh \
+            "node-builder:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/node-builder" \
+            "${NODE_BUILDER_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          scripts/publish_image.sh \
+            "python-node-runtime:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/python-node-runtime" \
+            "${PYTHON_NODE_RUNTIME_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          node_runtime_ref="$(
+            scripts/publish_image.sh \
+              "node-runtime:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/node-runtime" \
+              "${NODE_RUNTIME_TAG}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          node_builder_ref="$(
+            scripts/publish_image.sh \
+              "node-builder:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/node-builder" \
+              "${NODE_BUILDER_TAG}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          python_node_runtime_ref="$(
+            scripts/publish_image.sh \
+              "python-node-runtime:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/python-node-runtime" \
+              "${PYTHON_NODE_RUNTIME_TAG}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          {
+            echo "## Immutable Node base images"
+            echo
+            echo "\`NODE_RUNTIME_IMAGE=${node_runtime_ref}\`"
+            echo
+            echo "\`NODE_BUILDER_IMAGE=${node_builder_ref}\`"
+            echo
+            echo "\`PYTHON_NODE_RUNTIME_IMAGE=${python_node_runtime_ref}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Remove local canary tags
         if: ${{ always() }}
         shell: bash
@@ -255,6 +423,9 @@ jobs:
           docker image rm \
             "python-runtime:sha-${GITHUB_SHA}" \
             "python-builder:sha-${GITHUB_SHA}" \
+            "node-runtime:sha-${GITHUB_SHA}" \
+            "node-builder:sha-${GITHUB_SHA}" \
+            "python-node-runtime:sha-${GITHUB_SHA}" \
             >/dev/null 2>&1 || true
           if [ -n "${SOURCE_ROOT:-}" ]; then
             case "${SOURCE_ROOT}" in

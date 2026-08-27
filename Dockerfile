@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
 ARG PYTHON_IMAGE=python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6
+ARG NODE_IMAGE=node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3
 
-FROM ${PYTHON_IMAGE} AS patched-python
+FROM ${PYTHON_IMAGE} AS python-base
+
+FROM python-base AS patched-python
 
 ARG IMAGE_REVISION
 ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u2
@@ -107,3 +110,141 @@ RUN set -eu; \
     rm -f /tmp/uv-requirements.txt; \
     python -c "import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'"; \
     uv --version
+
+FROM ${NODE_IMAGE} AS node-base
+
+ARG IMAGE_REVISION
+ARG NODE_VERSION=22.23.1
+ARG NPM_VERSION=10.9.8
+ARG NODE_OPENSSL_VERSION=3.5.7
+ARG NODE_CA_BUNDLE_SHA256
+ARG NODE_SECURITY_EVIDENCE_SHA256
+
+LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      ai.misaka.inator.node.version="${NODE_VERSION}" \
+      ai.misaka.inator.node.upstream="node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3" \
+      ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
+      ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
+      ai.misaka.inator.security.evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}"
+
+COPY --link=true --from=python-base \
+     /etc/ssl/certs/ca-certificates.crt \
+     /etc/ssl/certs/ca-certificates.crt
+COPY security/node-evidence.json /usr/share/inator3000/security/node-evidence.json
+
+RUN set -eu; \
+    test -n "${IMAGE_REVISION}"; \
+    test -n "${NODE_CA_BUNDLE_SHA256}"; \
+    test -n "${NODE_SECURITY_EVIDENCE_SHA256}"; \
+    test "$(node --version)" = "v${NODE_VERSION}"; \
+    test "$(npm --version)" = "${NPM_VERSION}"; \
+    test "$(node -p 'process.versions.openssl')" = "${NODE_OPENSSL_VERSION}"; \
+    test -r /etc/ssl/certs/ca-certificates.crt; \
+    test "$(sha256sum /etc/ssl/certs/ca-certificates.crt | awk '{ print $1 }')" = \
+      "${NODE_CA_BUNDLE_SHA256}"; \
+    chmod 0444 /usr/share/inator3000/security/node-evidence.json
+
+FROM node-base AS node-builder
+
+ARG IMAGE_REVISION
+ARG NODE_BUILDER_VERSION=22.23.1-npm10.9.8-r1
+ARG NODE_VERSION=22.23.1
+ARG NPM_VERSION=10.9.8
+
+USER root
+
+LABEL org.opencontainers.image.title="inator3000 Node builder" \
+      org.opencontainers.image.description="Digest-pinned Node and npm builder for inator3000 frontends" \
+      org.opencontainers.image.version="${NODE_BUILDER_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      ai.misaka.inator.runtime.kind="node-builder" \
+      ai.misaka.inator.node.version="${NODE_VERSION}" \
+      ai.misaka.inator.npm.version="${NPM_VERSION}"
+
+RUN set -eu; \
+    test "$(node --version)" = "v${NODE_VERSION}"; \
+    test "$(npm --version)" = "${NPM_VERSION}"
+
+FROM node-base AS node-runtime
+
+ARG IMAGE_REVISION
+ARG NODE_RUNTIME_VERSION=22.23.1-r1
+ARG NODE_VERSION=22.23.1
+
+ENV NODE_ENV=production
+
+USER root
+
+LABEL org.opencontainers.image.title="inator3000 Node runtime" \
+      org.opencontainers.image.description="Minimal non-root Node runtime for inator3000 workers" \
+      org.opencontainers.image.version="${NODE_RUNTIME_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      ai.misaka.inator.runtime.kind="node-runtime" \
+      ai.misaka.inator.node.version="${NODE_VERSION}"
+
+RUN set -eu; \
+    rm -f \
+      /usr/local/bin/corepack \
+      /usr/local/bin/npm \
+      /usr/local/bin/npx \
+      /usr/local/bin/yarn \
+      /usr/local/bin/yarnpkg; \
+    rm -rf \
+      /usr/local/include/node \
+      /usr/local/lib/node_modules/corepack \
+      /usr/local/lib/node_modules/npm \
+      /usr/local/share/doc/node \
+      /usr/local/share/man/man1/node.1 \
+      /opt/yarn-*; \
+    addgroup --system --gid 10001 app; \
+    adduser --system --uid 10001 --ingroup app --no-create-home app; \
+    test "$(node --version)" = "v${NODE_VERSION}"; \
+    ! command -v corepack; \
+    ! command -v npm; \
+    ! command -v npx; \
+    ! command -v yarn; \
+    ! command -v yarnpkg
+
+USER 10001:10001
+
+FROM runtime AS python-node-runtime
+
+ARG IMAGE_REVISION
+ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.6-r2-node22.23.1-r1
+ARG NODE_VERSION=22.23.1
+ARG NODE_OPENSSL_VERSION=3.5.7
+ARG NODE_CA_BUNDLE_SHA256
+ARG NODE_SECURITY_EVIDENCE_SHA256
+
+ENV NODE_ENV=production
+
+USER root
+
+COPY --link=true --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --link=true --from=node-runtime \
+     /usr/share/inator3000/security/node-evidence.json \
+     /usr/share/inator3000/security/node-evidence.json
+
+LABEL org.opencontainers.image.title="inator3000 Python + Node runtime" \
+      org.opencontainers.image.description="Non-root Python runtime with an exact Node worker binary" \
+      org.opencontainers.image.version="${PYTHON_NODE_RUNTIME_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      ai.misaka.inator.runtime.kind="python-node-runtime" \
+      ai.misaka.inator.node.version="${NODE_VERSION}" \
+      ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
+      ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
+      ai.misaka.inator.security.node-evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}"
+
+RUN set -eu; \
+    test "$(node --version)" = "v${NODE_VERSION}"; \
+    test "$(node -p 'process.versions.openssl')" = "${NODE_OPENSSL_VERSION}"; \
+    test "$(sha256sum /etc/ssl/certs/ca-certificates.crt | awk '{ print $1 }')" = \
+      "${NODE_CA_BUNDLE_SHA256}"; \
+    ! command -v corepack; \
+    ! command -v npm; \
+    ! command -v npx; \
+    ! command -v yarn; \
+    ! command -v yarnpkg
+
+USER 10001:10001

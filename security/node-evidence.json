@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "node": {
+    "version": "22.23.1",
+    "upstreamImage": "node:22.23.1-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3",
+    "embeddedOpenSslVersion": "3.5.7",
+    "caBundle": {
+      "sourceImage": "python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6",
+      "sha256": "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5"
+    }
+  },
+  "npm": {
+    "version": "10.9.8",
+    "builderOnly": true
+  },
+  "runtime": {
+    "uid": 10001,
+    "gid": 10001,
+    "packageManagersRemoved": [
+      "corepack",
+      "npm",
+      "npx",
+      "yarn",
+      "yarnpkg"
+    ]
+  }
+}
