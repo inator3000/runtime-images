@@ -13,12 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "versions.json"
 SHA256_IMAGE = re.compile(r"^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$")
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+PACKAGE_VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}$")
 DEBIAN_VERSION = re.compile(r"^[0-9][A-Za-z0-9.+:~_-]*$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 NPM_REGISTRY = "https://registry.npmjs.org"
 NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
+PYPI_FILES = "https://files.pythonhosted.org/packages/"
 
 
 def _validate_npm_artifact(
@@ -44,10 +46,27 @@ def _validate_npm_artifact(
     return document
 
 
+def _validate_python_artifact(name: str, document: object) -> dict[str, object]:
+    if not isinstance(document, dict) or set(document) != {
+        "version",
+        "artifact",
+        "sha256",
+    }:
+        raise SystemExit(f"signer.{name} must define version, artifact, and sha256")
+    if not PACKAGE_VERSION.fullmatch(str(document.get("version", ""))):
+        raise SystemExit(f"signer.{name}.version must be exact semantic version")
+    artifact = str(document.get("artifact", ""))
+    if not artifact.startswith(PYPI_FILES) or not artifact.endswith(".whl"):
+        raise SystemExit(f"signer.{name}.artifact must be an exact PyPI wheel URL")
+    if not SHA256.fullmatch(str(document.get("sha256", ""))):
+        raise SystemExit(f"signer.{name}.sha256 must be a full lowercase digest")
+    return document
+
+
 def load() -> dict[str, object]:
     document = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    if document.get("schemaVersion") != 3:
-        raise SystemExit("versions.json schemaVersion must be 3")
+    if document.get("schemaVersion") != 4:
+        raise SystemExit("versions.json schemaVersion must be 4")
     python = document.get("python")
     uv = document.get("uv")
     openssl = document.get("openssl")
@@ -55,6 +74,7 @@ def load() -> dict[str, object]:
     ci_kit = document.get("ciKit")
     cosign = document.get("cosign")
     grype = document.get("grype")
+    signer = document.get("signer")
     if (
         not isinstance(python, dict)
         or not isinstance(uv, dict)
@@ -68,9 +88,10 @@ def load() -> dict[str, object]:
         not isinstance(ci_kit, dict)
         or not isinstance(cosign, dict)
         or not isinstance(grype, dict)
+        or not isinstance(signer, dict)
     ):
         raise SystemExit(
-            "versions.json must define ciKit, cosign, and grype objects"
+            "versions.json must define ciKit, cosign, grype, and signer objects"
         )
     if not SEMVER.fullmatch(str(python.get("version", ""))):
         raise SystemExit("python.version must be an exact semantic version")
@@ -145,6 +166,20 @@ def load() -> dict[str, object]:
         grype_image
     ):
         raise SystemExit("grype.image must pin the official scanner by digest")
+    if set(signer) != {"revision", "agentKit", "cryptography", "cffi", "pycparser"}:
+        raise SystemExit("signer manifest fields do not match schema 4")
+    signer_revision = signer.get("revision")
+    if not isinstance(signer_revision, int) or signer_revision < 1:
+        raise SystemExit("signer.revision must be a positive integer")
+    agent_kit = signer.get("agentKit")
+    if not isinstance(agent_kit, dict) or set(agent_kit) != {"version", "revision"}:
+        raise SystemExit("signer.agentKit must define version and source revision")
+    if not SEMVER.fullmatch(str(agent_kit.get("version", ""))):
+        raise SystemExit("signer.agentKit.version must be exact semantic version")
+    if not COMMIT.fullmatch(str(agent_kit.get("revision", ""))):
+        raise SystemExit("signer.agentKit.revision must be a full commit SHA")
+    for package in ("cryptography", "cffi", "pycparser"):
+        _validate_python_artifact(package, signer.get(package))
     return document
 
 
@@ -156,6 +191,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     ci_kit = document["ciKit"]
     cosign = document["cosign"]
     grype = document["grype"]
+    signer = document["signer"]
     assert isinstance(python, dict)
     assert isinstance(uv, dict)
     assert isinstance(openssl, dict)
@@ -163,6 +199,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(ci_kit, dict)
     assert isinstance(cosign, dict)
     assert isinstance(grype, dict)
+    assert isinstance(signer, dict)
     python_version = str(python["version"])
     uv_version = str(uv["version"])
     uv_sha256 = str(uv["sha256"])
@@ -185,6 +222,15 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(brace_expansion_override, dict)
     npm_version = str(npm["version"])
     node_revision = str(node["revision"])
+    agent_kit = signer["agentKit"]
+    cryptography = signer["cryptography"]
+    cffi = signer["cffi"]
+    pycparser = signer["pycparser"]
+    assert isinstance(agent_kit, dict)
+    assert isinstance(cryptography, dict)
+    assert isinstance(cffi, dict)
+    assert isinstance(pycparser, dict)
+    signer_revision = str(signer["revision"])
     evidence_sha256 = hashlib.sha256(
         (ROOT / "security/evidence.json").read_bytes()
     ).hexdigest()
@@ -260,6 +306,21 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "COSIGN_IMAGE": str(cosign["image"]),
         "COSIGN_PUBLIC_KEY_SHA256": str(cosign["publicKeySha256"]),
         "GRYPE_IMAGE": str(grype["image"]),
+        "SIGNER_REVISION": signer_revision,
+        "SIGNER_VERSION": f"{python_version}-agent-kit{agent_kit['version']}-r{signer_revision}",
+        "SIGNER_RELEASE_TAG": f"signer-{python_version}-r{signer_revision}",
+        "SIGNER_TAG": f"{python_version}-agent-kit{agent_kit['version']}-r{signer_revision}",
+        "SIGNER_AGENT_KIT_VERSION": str(agent_kit["version"]),
+        "SIGNER_AGENT_KIT_REVISION": str(agent_kit["revision"]),
+        "SIGNER_CRYPTOGRAPHY_VERSION": str(cryptography["version"]),
+        "SIGNER_CRYPTOGRAPHY_ARTIFACT": str(cryptography["artifact"]),
+        "SIGNER_CRYPTOGRAPHY_SHA256": str(cryptography["sha256"]),
+        "SIGNER_CFFI_VERSION": str(cffi["version"]),
+        "SIGNER_CFFI_ARTIFACT": str(cffi["artifact"]),
+        "SIGNER_CFFI_SHA256": str(cffi["sha256"]),
+        "SIGNER_PYCPARSER_VERSION": str(pycparser["version"]),
+        "SIGNER_PYCPARSER_ARTIFACT": str(pycparser["artifact"]),
+        "SIGNER_PYCPARSER_SHA256": str(pycparser["sha256"]),
     }
 
 
@@ -278,6 +339,8 @@ def main() -> None:
             "node-runtime-tag",
             "node-builder-tag",
             "python-node-runtime-tag",
+            "signer-release-tag",
+            "signer-tag",
         ),
     )
     args = parser.parse_args()
@@ -301,6 +364,10 @@ def main() -> None:
         print(resolved["NODE_RUNTIME_TAG"])
     elif args.format == "node-builder-tag":
         print(resolved["NODE_BUILDER_TAG"])
+    elif args.format == "signer-release-tag":
+        print(resolved["SIGNER_RELEASE_TAG"])
+    elif args.format == "signer-tag":
+        print(resolved["SIGNER_TAG"])
     else:
         print(resolved["PYTHON_NODE_RUNTIME_TAG"])
 

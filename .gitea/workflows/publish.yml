@@ -7,6 +7,7 @@ on:
     tags:
       - "python-*"
       - "node-*"
+      - "signer-*"
   pull_request:
     branches:
       - main
@@ -93,6 +94,30 @@ jobs:
             "${ci_kit_revision}"
           git -C "${source_root}/.ci/ci-kit" checkout --detach \
             "${ci_kit_revision}"
+          agent_kit_revision="$(
+            python3 - "${source_root}/versions.json" <<'PY'
+          import json
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              document = json.load(source)
+          revision = document.get("signer", {}).get("agentKit", {}).get("revision", "")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision):
+              raise SystemExit("signer.agentKit.revision must be a full commit SHA")
+          print(revision)
+          PY
+          )"
+          mkdir -p "${source_root}/.ci/agent-kit"
+          git -C "${source_root}/.ci/agent-kit" init --initial-branch main
+          git -C "${source_root}/.ci/agent-kit" remote add origin \
+            https://gitea.misaka.ai/inator3000/agent-kit.git
+          git -C "${source_root}/.ci/agent-kit" fetch --no-tags origin \
+            "${agent_kit_revision}"
+          git -C "${source_root}/.ci/agent-kit" checkout --detach \
+            "${agent_kit_revision}"
+          test "$(git -C "${source_root}/.ci/agent-kit" rev-parse HEAD)" = \
+            "${agent_kit_revision}"
           unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
           rm -f -- "${askpass}"
           trap - EXIT INT TERM
@@ -110,6 +135,7 @@ jobs:
           bash -n \
             scripts/verify_images.sh \
             scripts/verify_node_images.sh \
+            scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
             scripts/publish_attestation.sh
 
@@ -128,6 +154,9 @@ jobs:
               ;;
             node-*)
               expected_tag="$(python3 scripts/manifest.py node-release-tag)"
+              ;;
+            signer-*)
+              expected_tag="$(python3 scripts/manifest.py signer-release-tag)"
               ;;
             *)
               echo "Unsupported runtime image release tag: ${actual_tag}" >&2
@@ -169,12 +198,44 @@ jobs:
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
-            --build-arg "UV_VERSION=${UV_VERSION}" \
-            --build-arg "UV_SHA256=${UV_SHA256}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${builder_image}" \
             .
           scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
+
+      - name: Build hermetic signer runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          signer_wheels="$(mktemp -d "${RUNNER_TEMP:?}/signer-wheels.XXXXXX")"
+          python3 scripts/prepare_signer_wheels.py --output "${signer_wheels}"
+          signer_image="signer-runtime:sha-${GITHUB_SHA}"
+          docker build \
+            --target signer-runtime \
+            --provenance=mode=max \
+            --sbom=true \
+            --build-context "signer_agent_kit_source=${SOURCE_ROOT}/.ci/agent-kit" \
+            --build-context "signer_wheels=${signer_wheels}" \
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "UV_VERSION=${UV_VERSION}" \
+            --build-arg "UV_SHA256=${UV_SHA256}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+            --build-arg "SIGNER_VERSION=${SIGNER_VERSION}" \
+            --build-arg "SIGNER_AGENT_KIT_VERSION=${SIGNER_AGENT_KIT_VERSION}" \
+            --build-arg "SIGNER_AGENT_KIT_REVISION=${SIGNER_AGENT_KIT_REVISION}" \
+            --build-arg "SIGNER_CRYPTOGRAPHY_VERSION=${SIGNER_CRYPTOGRAPHY_VERSION}" \
+            --build-arg "SIGNER_CRYPTOGRAPHY_SHA256=${SIGNER_CRYPTOGRAPHY_SHA256}" \
+            --build-arg "SIGNER_CFFI_VERSION=${SIGNER_CFFI_VERSION}" \
+            --build-arg "SIGNER_CFFI_SHA256=${SIGNER_CFFI_SHA256}" \
+            --build-arg "SIGNER_PYCPARSER_VERSION=${SIGNER_PYCPARSER_VERSION}" \
+            --build-arg "SIGNER_PYCPARSER_SHA256=${SIGNER_PYCPARSER_SHA256}" \
+            --tag "${signer_image}" \
+            .
+          rm -rf -- "${signer_wheels}"
+          scripts/verify_signer_image.sh "${signer_image}" "${GITHUB_SHA}"
 
       - name: Build Node runtime, builder and hybrid targets
         shell: bash
@@ -262,6 +323,22 @@ jobs:
           CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
           APP_IMAGE: python-builder:sha-${{ gitea.sha }}
           APP_VERSION: ${{ env.BUILDER_VERSION }}
+          APP_REVISION: ${{ gitea.sha }}
+        run: |
+          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
+          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          cd "${SOURCE_ROOT}"
+          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+
+      - name: Scan exact signer runtime image
+        shell: bash
+        env:
+          CI_COMMIT_SHA: ${{ gitea.sha }}
+          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
+          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
+          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
+          APP_IMAGE: signer-runtime:sha-${{ gitea.sha }}
+          APP_VERSION: ${{ env.SIGNER_VERSION }}
           APP_REVISION: ${{ gitea.sha }}
         run: |
           export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
@@ -429,6 +506,36 @@ jobs:
             echo "\`PYTHON_NODE_RUNTIME_IMAGE=${python_node_runtime_ref}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Publish immutable signer runtime
+        if: ${{ startsWith(gitea.ref, 'refs/tags/signer-') }}
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          scripts/publish_image.sh \
+            "signer-runtime:sha-${GITHUB_SHA}" \
+            "gitea.misaka.ai/inator3000/signer-runtime" \
+            "${SIGNER_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          signer_ref="$(
+            scripts/publish_image.sh \
+              "signer-runtime:sha-${GITHUB_SHA}" \
+              "gitea.misaka.ai/inator3000/signer-runtime" \
+              "${SIGNER_TAG}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          {
+            echo "## Immutable signer runtime"
+            echo
+            echo "\`SIGNER_RUNTIME_IMAGE=${signer_ref}\`"
+            echo
+            echo "Source agent-kit: \`${SIGNER_AGENT_KIT_REVISION}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Remove local canary tags
         if: ${{ always() }}
         shell: bash
@@ -439,6 +546,7 @@ jobs:
             "node-runtime:sha-${GITHUB_SHA}" \
             "node-builder:sha-${GITHUB_SHA}" \
             "python-node-runtime:sha-${GITHUB_SHA}" \
+            "signer-runtime:sha-${GITHUB_SHA}" \
             >/dev/null 2>&1 || true
           if [ -n "${SOURCE_ROOT:-}" ]; then
             case "${SOURCE_ROOT}" in

@@ -111,6 +111,107 @@ RUN set -eu; \
     python -c "import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'"; \
     uv --version
 
+FROM patched-python AS signer-runtime
+
+ARG IMAGE_REVISION
+ARG SIGNER_VERSION
+ARG SIGNER_AGENT_KIT_VERSION
+ARG SIGNER_AGENT_KIT_REVISION
+ARG SIGNER_CRYPTOGRAPHY_VERSION
+ARG SIGNER_CRYPTOGRAPHY_SHA256
+ARG SIGNER_CFFI_VERSION
+ARG SIGNER_CFFI_SHA256
+ARG SIGNER_PYCPARSER_VERSION
+ARG SIGNER_PYCPARSER_SHA256
+
+USER root
+
+COPY --link=true --from=signer_agent_kit_source \
+     /pyproject.toml \
+     /tmp/agent-kit/pyproject.toml
+COPY --link=true --from=signer_agent_kit_source \
+     /src/inator_agent_kit/ \
+     /tmp/agent-kit/src/inator_agent_kit/
+COPY --link=true --from=signer_wheels / /tmp/signer-wheelhouse/
+COPY --link=true versions.json /usr/share/inator3000/signer-runtime/versions.json
+
+LABEL org.opencontainers.image.title="inator3000 hermetic signer runtime" \
+      org.opencontainers.image.description="Policy-bound Ed25519 agent release signer" \
+      org.opencontainers.image.version="${SIGNER_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      ai.misaka.inator.runtime.kind="signer-runtime" \
+      ai.misaka.inator.signer.agent-kit.version="${SIGNER_AGENT_KIT_VERSION}" \
+      ai.misaka.inator.signer.agent-kit.revision="${SIGNER_AGENT_KIT_REVISION}" \
+      ai.misaka.inator.signer.cryptography.version="${SIGNER_CRYPTOGRAPHY_VERSION}" \
+      ai.misaka.inator.signer.cryptography.sha256="${SIGNER_CRYPTOGRAPHY_SHA256}" \
+      ai.misaka.inator.signer.cffi.version="${SIGNER_CFFI_VERSION}" \
+      ai.misaka.inator.signer.cffi.sha256="${SIGNER_CFFI_SHA256}" \
+      ai.misaka.inator.signer.pycparser.version="${SIGNER_PYCPARSER_VERSION}" \
+      ai.misaka.inator.signer.pycparser.sha256="${SIGNER_PYCPARSER_SHA256}"
+
+RUN set -eu; \
+    test -n "${IMAGE_REVISION}"; \
+    test "$(python -c 'import tomllib; print(tomllib.load(open("/tmp/agent-kit/pyproject.toml", "rb"))["project"]["version"])')" = \
+      "${SIGNER_AGENT_KIT_VERSION}"; \
+    test "$(sha256sum /tmp/signer-wheelhouse/cryptography-*.whl | awk '{print $1}')" = \
+      "${SIGNER_CRYPTOGRAPHY_SHA256}"; \
+    test "$(sha256sum /tmp/signer-wheelhouse/cffi-*.whl | awk '{print $1}')" = \
+      "${SIGNER_CFFI_SHA256}"; \
+    test "$(sha256sum /tmp/signer-wheelhouse/pycparser-*.whl | awk '{print $1}')" = \
+      "${SIGNER_PYCPARSER_SHA256}"; \
+    python -m pip install \
+      --disable-pip-version-check \
+      --no-cache-dir \
+      --no-deps \
+      --no-index \
+      /tmp/signer-wheelhouse/*.whl; \
+    cp -a /tmp/agent-kit/src/inator_agent_kit \
+      /usr/local/lib/python3.14/site-packages/inator_agent_kit; \
+    dist_info="/usr/local/lib/python3.14/site-packages/inator_agent_kit-${SIGNER_AGENT_KIT_VERSION}.dist-info"; \
+    mkdir -p "${dist_info}"; \
+    printf '%s\n' \
+      'Metadata-Version: 2.4' \
+      'Name: inator-agent-kit' \
+      "Version: ${SIGNER_AGENT_KIT_VERSION}" \
+      'Requires-Python: >=3.11' \
+      'Requires-Dist: cryptography>=45' \
+      > "${dist_info}/METADATA"; \
+    printf '%s\n' \
+      'Wheel-Version: 1.0' \
+      'Generator: runtime-images exact-source installer' \
+      'Root-Is-Purelib: true' \
+      'Tag: py3-none-any' \
+      > "${dist_info}/WHEEL"; \
+    printf '%s\n' \
+      '[console_scripts]' \
+      'inator-signer = inator_agent_kit.signer:main' \
+      > "${dist_info}/entry_points.txt"; \
+    printf '%s\n' \
+      '#!/usr/local/bin/python' \
+      'from inator_agent_kit.signer import main' \
+      'main()' \
+      > /usr/local/bin/inator-signer; \
+    chmod 0555 /usr/local/bin/inator-signer; \
+    python -c "import importlib.metadata as m; assert m.version('inator-agent-kit') == '${SIGNER_AGENT_KIT_VERSION}'; assert m.version('cryptography') == '${SIGNER_CRYPTOGRAPHY_VERSION}'; assert m.version('cffi') == '${SIGNER_CFFI_VERSION}'; assert m.version('pycparser') == '${SIGNER_PYCPARSER_VERSION}'"; \
+    inator-signer self-test; \
+    rm -rf /tmp/agent-kit; \
+    rm -rf /tmp/signer-wheelhouse; \
+    rm -rf /usr/local/lib/python3.14/site-packages/pip; \
+    rm -rf /usr/local/lib/python3.14/site-packages/pip-*.dist-info; \
+    rm -rf /usr/local/lib/python3.14/ensurepip; \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14; \
+    rm -f /usr/bin/openssl; \
+    chmod 0444 /usr/share/inator3000/signer-runtime/versions.json; \
+    find /usr/local/lib/python3.14 -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
+    addgroup --system --gid 10002 signer; \
+    adduser --system --uid 10002 --ingroup signer --no-create-home signer; \
+    ! python -m pip --version
+
+USER 10002:10002
+
+ENTRYPOINT ["/usr/local/bin/inator-signer"]
+CMD ["self-test"]
+
 FROM ${NODE_IMAGE} AS node-base
 
 ARG IMAGE_REVISION
