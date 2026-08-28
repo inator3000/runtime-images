@@ -49,7 +49,7 @@
     }
   },
   "ciKit": {
-    "revision": "2690bb18701691e013026b8165bdf670bf358ea7"
+    "revision": "9ae6d463290d6ed870cc215337be1ff9b4f19c01"
   },
   "cosign": {
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",
@@ -62,9 +62,9 @@
     "revision": 1,
     "agentKit": {
       "version": "0.2.0",
-      "revision": "447d641c406e7e908ade6916d8b0b0a7158b534c",
+      "revision": "aa44f8ca15c00ea353e2e95dce766b17b12a68c7",
       "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.2.0/inator_agent_kit-0.2.0-py3-none-any.whl",
-      "sha256": "59d9dde472206a9527c6aa23825cf415fce85efb121d60032fb5b01ff42bb1c2"
+      "sha256": "325769ec6179d2fd4751a630c0f8b9b46f3cfefaf6477d63f82a7e6866912db4"
     },
     "cryptography": {
       "version": "50.0.1",

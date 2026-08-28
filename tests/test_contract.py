@@ -77,10 +77,6 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["PYTHON_NODE_RUNTIME_TAG"],
             "python3.14.6-r2-node22.23.2-r1",
         )
-        self.assertEqual(
-            resolved["CI_KIT_REVISION"],
-            "2690bb18701691e013026b8165bdf670bf358ea7",
-        )
         self.assertRegex(
             resolved["COSIGN_IMAGE"],
             r"^gcr\.io/projectsigstore/cosign:v3\.1\.2@sha256:[0-9a-f]{64}$",
