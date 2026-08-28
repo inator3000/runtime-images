@@ -25,7 +25,7 @@ jobs:
     runs-on: inator-dev
     timeout-minutes: 120
     steps:
-      - name: Check out exact source and ci-kit revisions
+      - name: Check out exact source and ci-kit revision
         shell: bash
         env:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
@@ -94,30 +94,6 @@ jobs:
             "${ci_kit_revision}"
           git -C "${source_root}/.ci/ci-kit" checkout --detach \
             "${ci_kit_revision}"
-          agent_kit_revision="$(
-            python3 - "${source_root}/versions.json" <<'PY'
-          import json
-          import re
-          import sys
-
-          with open(sys.argv[1], encoding="utf-8") as source:
-              document = json.load(source)
-          revision = document.get("signer", {}).get("agentKit", {}).get("revision", "")
-          if not re.fullmatch(r"[0-9a-f]{40}", revision):
-              raise SystemExit("signer.agentKit.revision must be a full commit SHA")
-          print(revision)
-          PY
-          )"
-          mkdir -p "${source_root}/.ci/agent-kit"
-          git -C "${source_root}/.ci/agent-kit" init --initial-branch main
-          git -C "${source_root}/.ci/agent-kit" remote add origin \
-            https://gitea.misaka.ai/inator3000/agent-kit.git
-          git -C "${source_root}/.ci/agent-kit" fetch --no-tags origin \
-            "${agent_kit_revision}"
-          git -C "${source_root}/.ci/agent-kit" checkout --detach \
-            "${agent_kit_revision}"
-          test "$(git -C "${source_root}/.ci/agent-kit" rev-parse HEAD)" = \
-            "${agent_kit_revision}"
           unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
           rm -f -- "${askpass}"
           trap - EXIT INT TERM
@@ -205,6 +181,9 @@ jobs:
 
       - name: Build hermetic signer runtime
         shell: bash
+        env:
+          GITEA_PACKAGE_USER: ${{ secrets.REGISTRY_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
@@ -215,7 +194,6 @@ jobs:
             --target signer-runtime \
             --provenance=mode=max \
             --sbom=true \
-            --build-context "signer_agent_kit_source=${SOURCE_ROOT}/.ci/agent-kit" \
             --build-context "signer_wheels=${signer_wheels}" \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
@@ -226,6 +204,7 @@ jobs:
             --build-arg "SIGNER_VERSION=${SIGNER_VERSION}" \
             --build-arg "SIGNER_AGENT_KIT_VERSION=${SIGNER_AGENT_KIT_VERSION}" \
             --build-arg "SIGNER_AGENT_KIT_REVISION=${SIGNER_AGENT_KIT_REVISION}" \
+            --build-arg "SIGNER_AGENT_KIT_SHA256=${SIGNER_AGENT_KIT_SHA256}" \
             --build-arg "SIGNER_CRYPTOGRAPHY_VERSION=${SIGNER_CRYPTOGRAPHY_VERSION}" \
             --build-arg "SIGNER_CRYPTOGRAPHY_SHA256=${SIGNER_CRYPTOGRAPHY_SHA256}" \
             --build-arg "SIGNER_CFFI_VERSION=${SIGNER_CFFI_VERSION}" \

@@ -62,7 +62,9 @@
     "revision": 1,
     "agentKit": {
       "version": "0.2.0",
-      "revision": "ff690f31143f40ae1bdd81e892aa94422716f9a1"
+      "revision": "447d641c406e7e908ade6916d8b0b0a7158b534c",
+      "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.2.0/inator_agent_kit-0.2.0-py3-none-any.whl",
+      "sha256": "59d9dde472206a9527c6aa23825cf415fce85efb121d60032fb5b01ff42bb1c2"
     },
     "cryptography": {
       "version": "50.0.1",

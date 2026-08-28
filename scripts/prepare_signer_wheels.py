@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 try:
@@ -15,6 +17,29 @@ except ImportError:  # pragma: no cover - direct script execution
 
 
 MAX_WHEEL_BYTES = 32 * 1024 * 1024
+SIGNER_WHEELS = ("agentKit", "cryptography", "cffi", "pycparser")
+PRIVATE_PACKAGE_HOST = "gitea.misaka.ai"
+PRIVATE_PACKAGE_PATH = "/api/packages/inator3000/pypi/files/"
+
+
+def _request(url: str) -> Request:
+    request = Request(url, headers={"User-Agent": "inator-runtime-images/1"})
+    parsed = urlsplit(url)
+    if parsed.hostname != PRIVATE_PACKAGE_HOST or not parsed.path.startswith(
+        PRIVATE_PACKAGE_PATH
+    ):
+        return request
+    user = os.environ.get("GITEA_PACKAGE_USER", "")
+    password = os.environ.get("GITEA_PACKAGE_PASSWORD", "")
+    if not user or not password:
+        raise ValueError("private signer wheel credentials are required")
+    if ":" in user or "\n" in user or "\r" in user:
+        raise ValueError("private signer wheel username is invalid")
+    if "\n" in password or "\r" in password:
+        raise ValueError("private signer wheel password is invalid")
+    credential = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+    request.add_header("Authorization", f"Basic {credential}")
+    return request
 
 
 def prepare(output: Path) -> list[Path]:
@@ -25,7 +50,7 @@ def prepare(output: Path) -> list[Path]:
     signer = load()["signer"]
     assert isinstance(signer, dict)
     result: list[Path] = []
-    for name in ("cryptography", "cffi", "pycparser"):
+    for name in SIGNER_WHEELS:
         package = signer[name]
         assert isinstance(package, dict)
         url = str(package["artifact"])
@@ -34,7 +59,7 @@ def prepare(output: Path) -> list[Path]:
         if not filename.endswith(".whl") or "/" in filename or "\\" in filename:
             raise ValueError(f"signer {name} wheel name is unsafe")
         target = output / filename
-        request = Request(url, headers={"User-Agent": "inator-runtime-images/1"})
+        request = _request(url)
         digest = hashlib.sha256()
         size = 0
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)

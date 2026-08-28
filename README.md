@@ -12,8 +12,8 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 - `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
   is the final-image base for Steaminator, whose Python service invokes its
   Steam helper scripts as child processes.
-- `signer-runtime`: a policy-bound Ed25519 signing appliance with the exact
-  `agent-kit` source revision and cryptographic wheels declared by the manifest.
+- `signer-runtime`: a policy-bound Ed25519 signing appliance with exact,
+  hash-verified `agent-kit` and cryptographic wheels declared by the manifest.
 
 Both Python targets also install and verify the exact Debian security build of
 `libssl3t64`, `openssl`, and `openssl-provider-legacy` declared in
@@ -34,11 +34,11 @@ dependencies and app-specific exceptions do not belong here.
 ## Hermetic signer runtime
 
 `versions.json` is also the only manually edited signer toolchain BOM. The
-`signer` object binds the `agent-kit` version and source commit together with
-the exact PyPI URLs and SHA-256 hashes for `cryptography`, `cffi`, and
-`pycparser`. The image build fetches no unlisted Python wheels, builds
-`agent-kit` from that detached commit, and runs its deterministic signing
-self-test before producing the image.
+`signer` object binds the `agent-kit` version and source commit to the exact
+immutable registry wheel and SHA-256 hash, together with exact PyPI URLs and
+hashes for `cryptography`, `cffi`, and `pycparser`. The image build fetches no
+unlisted Python wheels, installs without dependency resolution, and runs the
+deterministic signing self-test before producing the image.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the

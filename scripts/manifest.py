@@ -21,6 +21,10 @@ NPM_REGISTRY = "https://registry.npmjs.org"
 NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
+GITEA_AGENT_KIT_FILES = (
+    "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/"
+    "inator-agent-kit/"
+)
 
 
 def _validate_npm_artifact(
@@ -172,12 +176,31 @@ def load() -> dict[str, object]:
     if not isinstance(signer_revision, int) or signer_revision < 1:
         raise SystemExit("signer.revision must be a positive integer")
     agent_kit = signer.get("agentKit")
-    if not isinstance(agent_kit, dict) or set(agent_kit) != {"version", "revision"}:
-        raise SystemExit("signer.agentKit must define version and source revision")
+    if not isinstance(agent_kit, dict) or set(agent_kit) != {
+        "version",
+        "revision",
+        "artifact",
+        "sha256",
+    }:
+        raise SystemExit(
+            "signer.agentKit must define version, source revision, artifact, and sha256"
+        )
     if not SEMVER.fullmatch(str(agent_kit.get("version", ""))):
         raise SystemExit("signer.agentKit.version must be exact semantic version")
     if not COMMIT.fullmatch(str(agent_kit.get("revision", ""))):
         raise SystemExit("signer.agentKit.revision must be a full commit SHA")
+    expected_agent_kit_artifact = (
+        f"{GITEA_AGENT_KIT_FILES}{agent_kit['version']}/"
+        f"inator_agent_kit-{agent_kit['version']}-py3-none-any.whl"
+    )
+    if agent_kit.get("artifact") != expected_agent_kit_artifact:
+        raise SystemExit(
+            "signer.agentKit.artifact must be the exact inator3000 registry wheel"
+        )
+    if not SHA256.fullmatch(str(agent_kit.get("sha256", ""))):
+        raise SystemExit(
+            "signer.agentKit.sha256 must be a full lowercase digest"
+        )
     for package in ("cryptography", "cffi", "pycparser"):
         _validate_python_artifact(package, signer.get(package))
     return document
@@ -312,6 +335,8 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "SIGNER_TAG": f"{python_version}-agent-kit{agent_kit['version']}-r{signer_revision}",
         "SIGNER_AGENT_KIT_VERSION": str(agent_kit["version"]),
         "SIGNER_AGENT_KIT_REVISION": str(agent_kit["revision"]),
+        "SIGNER_AGENT_KIT_ARTIFACT": str(agent_kit["artifact"]),
+        "SIGNER_AGENT_KIT_SHA256": str(agent_kit["sha256"]),
         "SIGNER_CRYPTOGRAPHY_VERSION": str(cryptography["version"]),
         "SIGNER_CRYPTOGRAPHY_ARTIFACT": str(cryptography["artifact"]),
         "SIGNER_CRYPTOGRAPHY_SHA256": str(cryptography["sha256"]),

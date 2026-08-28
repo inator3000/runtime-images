@@ -18,6 +18,8 @@ test "$(label "${image}" ai.misaka.inator.signer.agent-kit.version)" = \
   "${SIGNER_AGENT_KIT_VERSION}"
 test "$(label "${image}" ai.misaka.inator.signer.agent-kit.revision)" = \
   "${SIGNER_AGENT_KIT_REVISION}"
+test "$(label "${image}" ai.misaka.inator.signer.agent-kit.sha256)" = \
+  "${SIGNER_AGENT_KIT_SHA256}"
 test "$(label "${image}" ai.misaka.inator.signer.cryptography.version)" = \
   "${SIGNER_CRYPTOGRAPHY_VERSION}"
 test "$(label "${image}" ai.misaka.inator.signer.cryptography.sha256)" = \
