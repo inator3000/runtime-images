@@ -7,6 +7,9 @@ on:
     tags:
       - "python-*"
       - "node-*"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -448,3 +451,14 @@ jobs:
                 ;;
             esac
           fi
+
+  release-ready:
+    name: release-ready
+    if: ${{ always() }}
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful image gates
+        env:
+          IMAGES_RESULT: ${{ needs.images.result }}
+        run: test "${IMAGES_RESULT}" = success
