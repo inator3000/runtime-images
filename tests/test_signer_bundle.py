@@ -282,18 +282,43 @@ class SignerBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(BundleError, "non-directory ancestor"):
                 self.build(root, source, "ancestor")
 
-    def test_hardlinks_are_rejected_even_when_the_target_is_in_tree(self) -> None:
+    def test_exported_rootfs_hardlinks_are_materialized_as_regular_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.tar"
             with tarfile.open(source, "w") as archive:
-                add_file(archive, "usr/local/bin/python", b"payload", mode=0o755)
-                link = tarfile.TarInfo("usr/local/bin/python-hardlink")
+                add_file(archive, "usr/bin/perl", b"payload", mode=0o755)
+                link = tarfile.TarInfo("usr/bin/perl5.40.1")
                 link.type = tarfile.LNKTYPE
-                link.linkname = "usr/local/bin/python"
+                link.linkname = "usr/bin/perl"
+                link.mode = 0o755
                 archive.addfile(link)
-            with self.assertRaisesRegex(BundleError, "hardlink"):
-                self.build(root, source, "hardlink")
+            artifact, _ = self.build(root, source, "hardlink")
+            with tarfile.open(artifact, "r:gz") as normalized:
+                member = normalized.getmember("usr/bin/perl5.40.1")
+                self.assertTrue(member.isfile())
+                self.assertFalse(member.islnk())
+                payload = normalized.extractfile(member)
+                self.assertIsNotNone(payload)
+                assert payload is not None
+                self.assertEqual(payload.read(), b"payload")
+
+    def test_unsafe_or_self_referential_hardlinks_are_rejected(self) -> None:
+        for target in ("../../outside", "/absolute", "usr/bin/alias"):
+            with (
+                self.subTest(target=target),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                source = root / "source.tar"
+                with tarfile.open(source, "w") as archive:
+                    link = tarfile.TarInfo("usr/bin/alias")
+                    link.type = tarfile.LNKTYPE
+                    link.linkname = target
+                    link.mode = 0o755
+                    archive.addfile(link)
+                with self.assertRaises(BundleError):
+                    self.build(root, source, "hardlink")
 
     def test_truncated_bundle_and_changed_payload_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

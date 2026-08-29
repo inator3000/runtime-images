@@ -4,8 +4,10 @@ import hashlib
 import io
 import tempfile
 import unittest
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import Request
 
 from scripts import prepare_signer_wheels
 
@@ -41,6 +43,21 @@ class PrepareSignerWheelsTests(unittest.TestCase):
                 "inator-agent-kit/0.2.0/inator_agent_kit-0.2.0-py3-none-any.whl"
             )
 
+    def test_private_credentials_cannot_follow_redirects(self) -> None:
+        request = Request(
+            "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/package.whl",
+            headers={"Authorization": "Basic secret"},
+        )
+        with self.assertRaisesRegex(ValueError, "redirects are forbidden"):
+            prepare_signer_wheels._RejectRedirects().redirect_request(
+                request,
+                object(),
+                302,
+                "Found",
+                Message(),
+                "http://attacker.invalid/stolen",
+            )
+
     def test_downloads_only_hash_verified_wheels(self) -> None:
         packages = {}
         payloads = {}
@@ -62,16 +79,20 @@ class PrepareSignerWheelsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "wheels"
 
-            def response(request, timeout):  # noqa: ANN001, ARG001
+            def response(request: Request):
                 return io.BytesIO(payloads[request.full_url])
 
             with (
-                patch.object(prepare_signer_wheels, "load", return_value={"signer": packages}),
-                patch.object(prepare_signer_wheels, "urlopen", side_effect=response),
+                patch.object(
+                    prepare_signer_wheels, "load", return_value={"signer": packages}
+                ),
+                patch.object(prepare_signer_wheels, "_open", side_effect=response),
             ):
                 paths = prepare_signer_wheels.prepare(output)
             self.assertEqual(len(paths), 4)
-            self.assertEqual({path.read_bytes() for path in paths}, set(payloads.values()))
+            self.assertEqual(
+                {path.read_bytes() for path in paths}, set(payloads.values())
+            )
 
     def test_rejects_digest_mismatch_without_leaving_partial_wheel(self) -> None:
         package = {
@@ -80,14 +101,17 @@ class PrepareSignerWheelsTests(unittest.TestCase):
             "version": "1.0.0",
         }
         signer = {
-            name: package
-            for name in ("agentKit", "cryptography", "cffi", "pycparser")
+            name: package for name in ("agentKit", "cryptography", "cffi", "pycparser")
         }
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "wheels"
             with (
-                patch.object(prepare_signer_wheels, "load", return_value={"signer": signer}),
-                patch.object(prepare_signer_wheels, "urlopen", return_value=io.BytesIO(b"bad")),
+                patch.object(
+                    prepare_signer_wheels, "load", return_value={"signer": signer}
+                ),
+                patch.object(
+                    prepare_signer_wheels, "_open", return_value=io.BytesIO(b"bad")
+                ),
                 self.assertRaisesRegex(ValueError, "digest"),
             ):
                 prepare_signer_wheels.prepare(output)

@@ -70,9 +70,10 @@ exactly:
 - `inator-signer-rootfs.release.json`;
 - `SHA256SUMS`.
 
-The rootfs archive normalizes ownership, timestamps and modes, rejects special
-nodes, hard links, path traversal and trees below symlink ancestors, and embeds
-an exact file manifest plus toolchain identity. Publication snapshots all six
+The rootfs archive normalizes ownership, timestamps and modes, materializes safe
+Docker-export hard links as independent regular files, rejects unsafe links,
+special nodes, path traversal and trees below symlink ancestors, and embeds an
+exact file manifest plus toolchain identity. Publication snapshots all six
 files through pinned read-only descriptors before its first remote request and
 rereads every uploaded byte. `ci-kit` requires independently reviewed SHA-256
 values for both the rootfs and `SHA256SUMS`, then verifies the complete evidence

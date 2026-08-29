@@ -35,6 +35,7 @@ class FakeTransport:
         self.files: dict[str, bytes] = {}
         self.put_status = 201
         self.put_calls = 0
+        self.put_names: list[str] = []
         self.request_calls = 0
         self.snapshot_observations: list[tuple[Path, bool, int, int]] = []
 
@@ -51,6 +52,7 @@ class FakeTransport:
         if method != "PUT" or source is None:
             raise AssertionError("unexpected fake request")
         self.put_calls += 1
+        self.put_names.append(path.rsplit("/", 1)[-1])
         metadata = os.fstat(source.fd)
         self.snapshot_observations.append(
             (
@@ -86,6 +88,7 @@ class PublishSignerBundleTests(unittest.TestCase):
 
             self.assertEqual(set(result), publisher.EXPECTED_FILES)
             self.assertEqual(transport.put_calls, 6)
+            self.assertEqual(transport.put_names[-1], publisher.CHECKSUMS_NAME)
             self.assertEqual(remote_payloads(transport), BUNDLE_BYTES)
             original_paths = set(paths)
             for (

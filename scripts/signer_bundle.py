@@ -178,12 +178,25 @@ def _collect(archive: tarfile.TarFile) -> tuple[dict[str, Entry], int]:
                 source=member,
             )
         elif member.islnk():
-            # Hard links are deliberately not part of the standalone bundle
-            # contract.  Materialising them looks harmless, but it makes the
-            # result depend on archive-wide inode/link resolution and creates
-            # another extraction primitive for the offline installer to get
-            # exactly right.  The signer rootfs has no reason to require them.
-            raise BundleError(f"unsupported rootfs hardlink: {path}")
+            target = _safe_path(member.linkname.rstrip("/"))
+            if target == path:
+                raise BundleError(f"self-referential rootfs hardlink: {path}")
+            payload = _read_member(archive, member)
+            total += len(payload)
+            if total > MAX_TOTAL_BYTES:
+                raise BundleError("rootfs archive exceeds total size limit")
+            # Moby preserves multi-link inodes from the base image as tar hard
+            # links. The standalone contract has no hard-link extraction
+            # primitive, so emit each safe, readable link as an independent
+            # regular file.
+            entry = Entry(
+                path=path,
+                kind="file",
+                mode=_regular_mode(member.mode),
+                size=len(payload),
+                sha256=hashlib.sha256(payload).hexdigest(),
+                source=member,
+            )
         elif member.issym():
             entry = Entry(
                 path=path,

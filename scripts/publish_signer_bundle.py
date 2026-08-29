@@ -347,7 +347,8 @@ def _validated_paths(files: list[Path]) -> list[Path]:
             "signer bundle must contain the exact six-file set "
             f"(missing: {missing}; unexpected: {unexpected})"
         )
-    return [by_name[name] for name in sorted(EXPECTED_FILES)]
+    payload_names = sorted(EXPECTED_FILES - {CHECKSUMS_NAME})
+    return [*(by_name[name] for name in payload_names), by_name[CHECKSUMS_NAME]]
 
 
 def publish_files(

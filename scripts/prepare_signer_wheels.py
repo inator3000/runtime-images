@@ -8,7 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 try:
     from .manifest import load
@@ -20,6 +20,26 @@ MAX_WHEEL_BYTES = 32 * 1024 * 1024
 SIGNER_WHEELS = ("agentKit", "cryptography", "cffi", "pycparser")
 PRIVATE_PACKAGE_HOST = "gitea.misaka.ai"
 PRIVATE_PACKAGE_PATH = "/api/packages/inator3000/pypi/files/"
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(  # type: ignore[override]
+        self,
+        request: Request,
+        file_pointer: object,
+        code: int,
+        message: str,
+        headers: object,
+        new_url: str,
+    ) -> Request:
+        raise ValueError(f"signer wheel download redirects are forbidden: HTTP {code}")
+
+
+_OPENER = build_opener(_RejectRedirects())
+
+
+def _open(request: Request):  # type: ignore[no-untyped-def]
+    return _OPENER.open(request, timeout=60)
 
 
 def _request(url: str) -> Request:
@@ -43,7 +63,9 @@ def _request(url: str) -> Request:
 
 
 def prepare(output: Path) -> list[Path]:
-    if output.exists() and (output.is_symlink() or not output.is_dir() or any(output.iterdir())):
+    if output.exists() and (
+        output.is_symlink() or not output.is_dir() or any(output.iterdir())
+    ):
         raise ValueError("signer wheel output must be an empty regular directory")
     output.mkdir(parents=True, mode=0o700, exist_ok=True)
     output.chmod(0o700)
@@ -65,7 +87,7 @@ def prepare(output: Path) -> list[Path]:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(target, flags, 0o444)
         try:
-            with os.fdopen(descriptor, "wb") as destination, urlopen(request, timeout=60) as source:
+            with os.fdopen(descriptor, "wb") as destination, _open(request) as source:
                 while chunk := source.read(1024 * 1024):
                     size += len(chunk)
                     if size > MAX_WHEEL_BYTES:
