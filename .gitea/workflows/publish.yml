@@ -75,8 +75,8 @@ jobs:
           cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
-          ci_image_tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          [[ "${ci_image_tag}" =~ ^ci-[0-9]+-[0-9]+$ ]]
+          ci_image_tag="${GITHUB_SHA}"
+          [[ "${ci_image_tag}" =~ ^[0-9a-f]{40}$ ]]
           printf 'CI_IMAGE_TAG=%s\n' "${ci_image_tag}" >> "${GITHUB_ENV}"
           python3 scripts/attestation_target.py json >/dev/null
           python3 -m unittest discover -s tests -v
