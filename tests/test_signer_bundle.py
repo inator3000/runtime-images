@@ -361,7 +361,7 @@ class SignerBundleTests(unittest.TestCase):
             )
             self.assertEqual(
                 statement["predicate"]["runDetails"]["metadata"],
-                {"invocationID": REVISION},
+                {"invocationId": REVISION},
             )
             self.assertEqual(len(checksums.read_text().splitlines()), 5)
 
