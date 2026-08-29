@@ -359,6 +359,10 @@ class SignerBundleTests(unittest.TestCase):
                 statement["subject"][0]["digest"]["sha256"],
                 document["artifact_sha256"],
             )
+            self.assertEqual(
+                statement["predicate"]["runDetails"]["metadata"],
+                {"invocationID": REVISION},
+            )
             self.assertEqual(len(checksums.read_text().splitlines()), 5)
 
     def test_syft_sbom_is_canonical_and_bound_to_the_exact_tool(self) -> None:

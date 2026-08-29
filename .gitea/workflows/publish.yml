@@ -10,7 +10,6 @@ on:
   pull_request:
     branches:
       - main
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -76,6 +75,9 @@ jobs:
           cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          ci_image_tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "${ci_image_tag}" =~ ^ci-[0-9]+-[0-9]+$ ]]
+          printf 'CI_IMAGE_TAG=%s\n' "${ci_image_tag}" >> "${GITHUB_ENV}"
           python3 scripts/attestation_target.py json >/dev/null
           python3 -m unittest discover -s tests -v
           python3 -m compileall -q patches scripts tests
@@ -86,49 +88,21 @@ jobs:
             scripts/verify_node_images.sh \
             scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
-            scripts/publish_attestation.sh
-
-      - name: Verify immutable release tag
-        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
-        shell: bash
-        env:
-          RELEASE_REF: ${{ gitea.ref }}
-        run: |
-          set -euo pipefail
-          cd "${SOURCE_ROOT}"
-          actual_tag="${RELEASE_REF#refs/tags/}"
-          case "${actual_tag}" in
-            python-*)
-              expected_tag="$(python3 scripts/manifest.py python-release-tag)"
-              ;;
-            node-*)
-              expected_tag="$(python3 scripts/manifest.py node-release-tag)"
-              ;;
-            *)
-              echo "Unsupported runtime image release tag: ${actual_tag}" >&2
-              exit 1
-              ;;
-          esac
-          test "${actual_tag}" = "${expected_tag}" || {
-            echo "Release tag ${actual_tag} does not match ${expected_tag}" >&2
-            exit 1
-          }
-          git merge-base --is-ancestor HEAD origin/main || {
-            echo "Release tag must point to a commit on main" >&2
-            exit 1
-          }
+            scripts/publish_attestation.sh \
+            scripts/hermetic_git.sh \
+            scripts/refetch_release_tag.sh
 
       - name: Build Python runtime and builder targets
         shell: bash
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          runtime_image="python-runtime:sha-${GITHUB_SHA}"
-          builder_image="python-builder:sha-${GITHUB_SHA}"
+          runtime_image="gitea.misaka.ai/inator3000/python-runtime:${CI_IMAGE_TAG}"
+          builder_image="gitea.misaka.ai/inator3000/python-builder:${CI_IMAGE_TAG}"
           docker build \
             --target runtime \
-            --provenance=mode=max \
-            --sbom=true \
+            --attest type=provenance,mode=max,version=v1 \
+            --attest type=sbom \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
@@ -138,8 +112,8 @@ jobs:
             .
           docker build \
             --target builder \
-            --provenance=mode=max \
-            --sbom=true \
+            --attest type=provenance,mode=max,version=v1 \
+            --attest type=sbom \
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
@@ -156,9 +130,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          node_runtime_image="node-runtime:sha-${GITHUB_SHA}"
-          node_builder_image="node-builder:sha-${GITHUB_SHA}"
-          python_node_runtime_image="python-node-runtime:sha-${GITHUB_SHA}"
+          node_runtime_image="gitea.misaka.ai/inator3000/node-runtime:${CI_IMAGE_TAG}"
+          node_builder_image="gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}"
+          python_node_runtime_image="gitea.misaka.ai/inator3000/python-node-runtime:${CI_IMAGE_TAG}"
           common_node_build_args=(
             --build-arg "NODE_IMAGE=${NODE_IMAGE}"
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}"
@@ -171,16 +145,16 @@ jobs:
           )
           docker build \
             --target node-runtime \
-            --provenance=mode=max \
-            --sbom=true \
+            --attest type=provenance,mode=max,version=v1 \
+            --attest type=sbom \
             "${common_node_build_args[@]}" \
             --build-arg "NODE_RUNTIME_VERSION=${NODE_RUNTIME_VERSION}" \
             --tag "${node_runtime_image}" \
             .
           docker build \
             --target node-builder \
-            --provenance=mode=max \
-            --sbom=true \
+            --attest type=provenance,mode=max,version=v1 \
+            --attest type=sbom \
             "${common_node_build_args[@]}" \
             --build-arg "NODE_BUILDER_VERSION=${NODE_BUILDER_VERSION}" \
             --build-arg "NPM_VERSION=${NPM_VERSION}" \
@@ -197,8 +171,8 @@ jobs:
             .
           docker build \
             --target python-node-runtime \
-            --provenance=mode=max \
-            --sbom=true \
+            --attest type=provenance,mode=max,version=v1 \
+            --attest type=sbom \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
@@ -213,10 +187,10 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
         with:
           app-name: python-runtime
-          image: python-runtime:sha-${{ gitea.sha }}
+          image: gitea.misaka.ai/inator3000/python-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
@@ -224,10 +198,10 @@ jobs:
           vex-file: security/openvex.json
 
       - name: Scan exact builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
         with:
           app-name: python-builder
-          image: python-builder:sha-${{ gitea.sha }}
+          image: gitea.misaka.ai/inator3000/python-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
@@ -235,54 +209,174 @@ jobs:
           vex-file: security/openvex.json
 
       - name: Scan exact Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
         with:
           app-name: node-runtime
-          image: node-runtime:sha-${{ gitea.sha }}
+          image: gitea.misaka.ai/inator3000/node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
         with:
           app-name: node-builder
-          image: node-builder:sha-${{ gitea.sha }}
+          image: gitea.misaka.ai/inator3000/node-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Python + Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
         with:
           app-name: python-node-runtime
-          image: python-node-runtime:sha-${{ gitea.sha }}
+          image: gitea.misaka.ai/inator3000/python-node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
           vex-file: security/openvex.json
 
-      - name: Fetch exact ci-kit for tag publication
-        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
+      - name: Remove local canary tags
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          docker image rm \
+            "gitea.misaka.ai/inator3000/python-runtime:${CI_IMAGE_TAG}" \
+            "gitea.misaka.ai/inator3000/python-builder:${CI_IMAGE_TAG}" \
+            "gitea.misaka.ai/inator3000/node-runtime:${CI_IMAGE_TAG}" \
+            "gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}" \
+            "gitea.misaka.ai/inator3000/python-node-runtime:${CI_IMAGE_TAG}" \
+            >/dev/null 2>&1 || true
+
+  publish:
+    name: Publish on a disposable release runner
+    if: ${{ gitea.event_name == 'push' && (startsWith(gitea.ref, 'refs/tags/python-') || startsWith(gitea.ref, 'refs/tags/node-')) }}
+    needs: [validate, images]
+    runs-on: inator-release
+    timeout-minutes: 150
+    steps:
+      - name: Require a fresh one-shot release runner
         shell: bash
         env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = push
+          test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
+          [[ "${RELEASE_REF}" =~ ^refs/tags/(python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$ ]]
+          [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "${RELEASE_REF_PROTECTED}" = true
+          test "${INATOR_RELEASE_DISPOSABLE:-}" = 1
+          [[ "${INATOR_RELEASE_INSTANCE_ID:-}" =~ ^[A-Za-z0-9._:-]{8,128}$ ]]
+          [[ "${INATOR_RELEASE_BASE_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          boot_id="$(cat /proc/sys/kernel/random/boot_id)"
+          test "${boot_id}" = "${INATOR_RELEASE_BOOT_ID:-}"
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          export DOCKER_CONTEXT=default
+          unset DOCKER_CONFIG BUILDX_BUILDER
+          test -S /var/run/docker.sock
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+          test -z "$(docker images -q)"
+          driver_status="$(docker info --format '{{json .DriverStatus}}')"
+          python3 - "${driver_status}" <<'PY'
+          import json
+          import sys
+
+          status = json.loads(sys.argv[1])
+          expected = ["driver-type", "io.containerd.snapshotter.v1"]
+          if not isinstance(status, list) or expected not in status:
+              raise SystemExit("release runner requires the containerd image store")
+          PY
+          docker buildx version >/dev/null
+          release_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-release.XXXXXX")"
+          chmod 700 "${release_root}"
+          {
+            printf 'instance_id=%s\n' "${INATOR_RELEASE_INSTANCE_ID}"
+            printf 'boot_id=%s\n' "${boot_id}"
+            printf 'base_image=%s\n' "${INATOR_RELEASE_BASE_IMAGE}"
+            printf 'repository=%s\n' "${RELEASE_REPOSITORY}"
+            printf 'ref=%s\n' "${RELEASE_REF}"
+            printf 'revision=%s\n' "${RELEASE_SHA}"
+            docker version
+            docker info
+          } > "${release_root}/runner-evidence.txt"
+          chmod 444 "${release_root}/runner-evidence.txt"
+          runner_evidence_sha256="sha256:$(
+            sha256sum "${release_root}/runner-evidence.txt" | awk '{ print $1 }'
+          )"
+          {
+            printf 'RUNTIME_RELEASE_ROOT=%s\n' "${release_root}"
+            printf 'RELEASE_RUNNER_EVIDENCE_SHA256=%s\n' "${runner_evidence_sha256}"
+            printf 'DOCKER_HOST=unix:///var/run/docker.sock\n'
+            printf 'DOCKER_CONTEXT=default\n'
+            printf 'BUILDX_BUILDER=\n'
+          } >> "${GITHUB_ENV}"
+
+      - name: Hermetically check out the exact tag and pinned ci-kit
+        shell: bash
+        env:
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_SHA: ${{ gitea.sha }}
           SOURCE_USER: ${{ secrets.REGISTRY_USER }}
           SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
           set -euo pipefail
-          cd "${SOURCE_ROOT}"
           test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
           case "${SOURCE_USER}${SOURCE_PASSWORD}" in
-            *$'\n'*|*$'\r'*)
-              echo "Repository credentials contain an unsupported newline" >&2
-              exit 1
-              ;;
+            *$'\n'*|*$'\r'*) exit 1 ;;
           esac
+          source_root="${RUNTIME_RELEASE_ROOT}/source"
+          ci_kit_root="${RUNTIME_RELEASE_ROOT}/ci-kit"
+          git_home="${RUNTIME_RELEASE_ROOT}/git-home"
+          askpass="${RUNTIME_RELEASE_ROOT}/askpass"
+          mkdir -m 700 "${source_root}" "${ci_kit_root}" "${git_home}"
+          install -m 700 /dev/null "${askpass}"
+          cat > "${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          git_safe() {
+            /usr/bin/env -i \
+              HOME="${git_home}" XDG_CONFIG_HOME="${git_home}/.config" \
+              PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              GIT_ALLOW_PROTOCOL=https GIT_ATTR_NOSYSTEM=1 \
+              GIT_CONFIG_COUNT=4 GIT_CONFIG_GLOBAL=/dev/null \
+              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+              GIT_CONFIG_KEY_1=protocol.file.allow GIT_CONFIG_VALUE_1=never \
+              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never \
+              GIT_CONFIG_KEY_3=http.followRedirects GIT_CONFIG_VALUE_3=false \
+              GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null \
+              GIT_PROTOCOL_FROM_USER=0 GIT_TERMINAL_PROMPT=0 \
+              GIT_ASKPASS="${askpass}" GIT_ASKPASS_REQUIRE=force \
+              GIT_AUTH_USER="${SOURCE_USER}" \
+              GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}" \
+              /usr/bin/git "$@"
+          }
+          git_safe -C "${source_root}" init --initial-branch main
+          git_safe -C "${source_root}" remote add origin \
+            https://gitea.misaka.ai/inator3000/runtime-images.git
+          git_safe -C "${source_root}" fetch --force --no-tags origin \
+            "+refs/heads/main:refs/runtime-release/main" \
+            "+${RELEASE_REF}:refs/runtime-release/tag"
+          test "$(git_safe -C "${source_root}" rev-parse refs/runtime-release/tag^{commit})" = "${RELEASE_SHA}"
+          git_safe -C "${source_root}" merge-base --is-ancestor \
+            refs/runtime-release/tag^{commit} refs/runtime-release/main
+          git_safe -C "${source_root}" checkout --detach "${RELEASE_SHA}"
+          test "$(git_safe -C "${source_root}" rev-parse HEAD)" = "${RELEASE_SHA}"
+          test -z "$(git_safe -C "${source_root}" status --porcelain=v1 --untracked-files=all)"
           ci_kit_revision="$(
-            python3 - versions.json <<'PY'
+            python3 - "${source_root}/versions.json" <<'PY'
           import json
           import re
           import sys
@@ -294,39 +388,319 @@ jobs:
           print(revision)
           PY
           )"
-          ci_kit_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-ci-kit.XXXXXX")"
-          askpass="$(mktemp "${RUNNER_TEMP:?}/runtime-ci-kit-askpass.XXXXXX")"
-          cleanup_failed_fetch() {
-            rm -f -- "${askpass}"
-            rm -rf -- "${ci_kit_root}"
-          }
-          trap cleanup_failed_fetch EXIT INT TERM
-          chmod 700 "${askpass}"
-          cat > "${askpass}" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
-            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
-          esac
-          EOF
-          export GIT_ASKPASS="${askpass}"
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_AUTH_USER="${SOURCE_USER}"
-          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
-          unset SOURCE_USER SOURCE_PASSWORD
-          git -C "${ci_kit_root}" init --initial-branch main
-          git -C "${ci_kit_root}" remote add origin \
+          git_safe -C "${ci_kit_root}" init --initial-branch main
+          git_safe -C "${ci_kit_root}" remote add origin \
             https://gitea.misaka.ai/inator3000/ci-kit.git
-          git -C "${ci_kit_root}" fetch --no-tags origin "${ci_kit_revision}"
-          git -C "${ci_kit_root}" checkout --detach "${ci_kit_revision}"
-          test "$(git -C "${ci_kit_root}" rev-parse HEAD)" = "${ci_kit_revision}"
-          test -z "$(git -C "${ci_kit_root}" status --porcelain=v1 --untracked-files=all)"
-          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          git_safe -C "${ci_kit_root}" fetch --no-tags origin "${ci_kit_revision}"
+          git_safe -C "${ci_kit_root}" checkout --detach "${ci_kit_revision}"
+          test "$(git_safe -C "${ci_kit_root}" rev-parse HEAD)" = "${ci_kit_revision}"
+          test -z "$(git_safe -C "${ci_kit_root}" status --porcelain=v1 --untracked-files=all)"
           rm -f -- "${askpass}"
-          trap - EXIT INT TERM
-          printf 'CI_KIT_PUBLISH_ROOT=%s\n' "${ci_kit_root}" >> "${GITHUB_ENV}"
+          unset SOURCE_USER SOURCE_PASSWORD
+          {
+            printf 'SOURCE_ROOT=%s\n' "${source_root}"
+            printf 'CI_KIT_PUBLISH_ROOT=%s\n' "${ci_kit_root}"
+          } >> "${GITHUB_ENV}"
 
-      - name: Publish immutable Python digest-addressed images
+      - name: Validate exact release source and live tag authority
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          python3 scripts/manifest.py json >/dev/null
+          python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          python3 -m unittest discover -s tests -v
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" \
+            --family python --family node)"
+          case "${actual_tag}" in
+            python-*)
+              expected_tag="$(python3 scripts/manifest.py python-release-tag)"
+              protection_pattern='python-*'
+              ;;
+            node-*)
+              expected_tag="$(python3 scripts/manifest.py node-release-tag)"
+              protection_pattern='node-*'
+              ;;
+            *) exit 1 ;;
+          esac
+          test "${actual_tag}" = "${expected_tag}"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern "${protection_pattern}" \
+            --policy .gitea/release-tag-protection.json \
+            --output "${RUNTIME_RELEASE_ROOT}/tag-authority-initial.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "initial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Build and verify Python publication candidates
+        if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          runtime_image="gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}"
+          builder_image="gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}"
+          docker build --target runtime \
+            --attest type=provenance,mode=max,version=v1 --attest type=sbom \
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+            --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
+            --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+            --tag "${runtime_image}" .
+          docker build --target builder \
+            --attest type=provenance,mode=max,version=v1 --attest type=sbom \
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+            --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
+            --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
+            --build-arg "UV_VERSION=${UV_VERSION}" \
+            --build-arg "UV_SHA256=${UV_SHA256}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+            --tag "${builder_image}" .
+          scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${RELEASE_SHA}"
+
+      - name: Build and verify Node publication candidates
+        if: ${{ startsWith(gitea.ref, 'refs/tags/node-') }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          node_runtime_image="gitea.misaka.ai/inator3000/node-runtime:${NODE_RUNTIME_TAG}"
+          node_builder_image="gitea.misaka.ai/inator3000/node-builder:${NODE_BUILDER_TAG}"
+          hybrid_image="gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG}"
+          common=(
+            --attest type=provenance,mode=max,version=v1 --attest type=sbom
+            --build-arg "NODE_IMAGE=${NODE_IMAGE}"
+            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}"
+            --build-arg "IMAGE_REVISION=${RELEASE_SHA}"
+            --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}"
+            --build-arg "NODE_VERSION=${NODE_VERSION}"
+            --build-arg "NODE_UPSTREAM_NPM_VERSION=${NODE_UPSTREAM_NPM_VERSION}"
+            --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
+            --build-arg "NODE_CA_BUNDLE_SHA256=${NODE_CA_BUNDLE_SHA256}"
+            --build-arg "NODE_SECURITY_EVIDENCE_SHA256=${NODE_SECURITY_EVIDENCE_SHA256}"
+          )
+          docker build --target node-runtime "${common[@]}" \
+            --build-arg "NODE_RUNTIME_VERSION=${NODE_RUNTIME_VERSION}" \
+            --tag "${node_runtime_image}" .
+          docker build --target node-builder "${common[@]}" \
+            --build-arg "NODE_BUILDER_VERSION=${NODE_BUILDER_VERSION}" \
+            --build-arg "NPM_VERSION=${NPM_VERSION}" \
+            --build-arg "NPM_SHA256=${NPM_SHA256}" \
+            --build-arg "NPM_OVERRIDE_TAR_VERSION=${NPM_OVERRIDE_TAR_VERSION}" \
+            --build-arg "NPM_OVERRIDE_TAR_SHA256=${NPM_OVERRIDE_TAR_SHA256}" \
+            --build-arg "NPM_OVERRIDE_IP_ADDRESS_VERSION=${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
+            --build-arg "NPM_OVERRIDE_IP_ADDRESS_SHA256=${NPM_OVERRIDE_IP_ADDRESS_SHA256}" \
+            --build-arg "NPM_OVERRIDE_BRACE_EXPANSION_VERSION=${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
+            --build-arg "NPM_OVERRIDE_BRACE_EXPANSION_SHA256=${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}" \
+            --build-arg "NPM_BUNDLED_SIGSTORE_VERSION=${NPM_BUNDLED_SIGSTORE_VERSION}" \
+            --build-arg "NPM_BUNDLED_PICOMATCH_VERSION=${NPM_BUNDLED_PICOMATCH_VERSION}" \
+            --tag "${node_builder_image}" .
+          docker build --target python-node-runtime "${common[@]}" \
+            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
+            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+            --build-arg "PYTHON_NODE_RUNTIME_VERSION=${PYTHON_NODE_RUNTIME_VERSION}" \
+            --tag "${hybrid_image}" .
+          scripts/verify_node_images.sh \
+            "${node_runtime_image}" "${node_builder_image}" \
+            "${hybrid_image}" "${RELEASE_SHA}"
+
+      - name: Rescan exact publication candidates
+        shell: bash
+        env:
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          scan_image() {
+            local app="${1:?app is required}"
+            local image="${2:?image is required}"
+            local version="${3:?version is required}"
+            local vex="${4:-}"
+            CI_KIT_ROOT="${CI_KIT_PUBLISH_ROOT}" \
+            CI_APP_NAME="${app}" CI_COMMIT_SHA="${RELEASE_SHA}" \
+            CI_DEPLOY_DIR="${SOURCE_ROOT}" CI_GRYPE_IMAGE="${GRYPE_IMAGE}" \
+            CI_IMAGE_SCAN_POLICY=block-fixable-high-critical \
+            CI_IMAGE_SCAN_VEX_FILE="${vex}" APP_IMAGE="${image}" \
+            APP_REVISION="${RELEASE_SHA}" APP_VERSION="${version}" \
+              bash "${CI_KIT_PUBLISH_ROOT}/scripts/image_scan.sh"
+          }
+          case "${RELEASE_REF}" in
+            refs/tags/python-*)
+              scan_image python-runtime \
+                "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
+                "${RUNTIME_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+              scan_image python-builder \
+                "gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}" \
+                "${BUILDER_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+              ;;
+            refs/tags/node-*)
+              scan_image node-runtime \
+                "gitea.misaka.ai/inator3000/node-runtime:${NODE_RUNTIME_TAG}" \
+                "${NODE_RUNTIME_VERSION}"
+              scan_image node-builder \
+                "gitea.misaka.ai/inator3000/node-builder:${NODE_BUILDER_TAG}" \
+                "${NODE_BUILDER_VERSION}"
+              scan_image python-node-runtime \
+                "gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG}" \
+                "${PYTHON_NODE_RUNTIME_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Reverify live authority before staged publication
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" \
+            --family python --family node)"
+          case "${actual_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
+            --policy .gitea/release-tag-protection.json \
+            --output "${RUNTIME_RELEASE_ROOT}/tag-authority-stage.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Preflight and stage Python image indexes
+        if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          material="${PYTHON_IMAGE##*@}"
+          runtime=(gitea.misaka.ai/inator3000/python-runtime "${RUNTIME_TAG}" "${RUNTIME_VERSION}" python-runtime runtime RUNTIME_VERSION)
+          builder=(gitea.misaka.ai/inator3000/python-builder "${BUILDER_TAG}" "${BUILDER_VERSION}" python-builder builder BUILDER_VERSION)
+          for spec in runtime builder; do
+            declare -n values="${spec}"
+            scripts/publish_image.sh "${values[0]}:${values[1]}" \
+              "${values[0]}" "${values[1]}" "${CI_KIT_PUBLISH_ROOT}" preflight \
+              "${RELEASE_SHA}" "${values[2]}" "${values[3]}" "${values[4]}" \
+              "${values[5]}" "${material}" \
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+          done
+          runtime_stage="$(scripts/publish_image.sh "${runtime[0]}:${runtime[1]}" \
+            "${runtime[0]}" "${runtime[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
+            "${RELEASE_SHA}" "${runtime[2]}" "${runtime[3]}" "${runtime[4]}" \
+            "${runtime[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          builder_stage="$(scripts/publish_image.sh "${builder[0]}:${builder[1]}" \
+            "${builder[0]}" "${builder[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
+            "${RELEASE_SHA}" "${builder[2]}" "${builder[3]}" "${builder[4]}" \
+            "${builder[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          {
+            printf 'PYTHON_RUNTIME_STAGE=%s\n' "${runtime_stage}"
+            printf 'PYTHON_BUILDER_STAGE=%s\n' "${builder_stage}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Preflight and stage Node image indexes
+        if: ${{ startsWith(gitea.ref, 'refs/tags/node-') }}
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          materials="${NODE_IMAGE##*@},${PYTHON_IMAGE##*@}"
+          runtime=(gitea.misaka.ai/inator3000/node-runtime "${NODE_RUNTIME_TAG}" "${NODE_RUNTIME_VERSION}" node-runtime node-runtime NODE_RUNTIME_VERSION)
+          builder=(gitea.misaka.ai/inator3000/node-builder "${NODE_BUILDER_TAG}" "${NODE_BUILDER_VERSION}" node-builder node-builder NODE_BUILDER_VERSION)
+          hybrid=(gitea.misaka.ai/inator3000/python-node-runtime "${PYTHON_NODE_RUNTIME_TAG}" "${PYTHON_NODE_RUNTIME_VERSION}" python-node-runtime python-node-runtime PYTHON_NODE_RUNTIME_VERSION)
+          for spec in runtime builder hybrid; do
+            declare -n values="${spec}"
+            scripts/publish_image.sh "${values[0]}:${values[1]}" \
+              "${values[0]}" "${values[1]}" "${CI_KIT_PUBLISH_ROOT}" preflight \
+              "${RELEASE_SHA}" "${values[2]}" "${values[3]}" "${values[4]}" \
+              "${values[5]}" "${materials}" \
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+          done
+          node_runtime_stage="$(scripts/publish_image.sh "${runtime[0]}:${runtime[1]}" \
+            "${runtime[0]}" "${runtime[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
+            "${RELEASE_SHA}" "${runtime[2]}" "${runtime[3]}" "${runtime[4]}" \
+            "${runtime[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          node_builder_stage="$(scripts/publish_image.sh "${builder[0]}:${builder[1]}" \
+            "${builder[0]}" "${builder[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
+            "${RELEASE_SHA}" "${builder[2]}" "${builder[3]}" "${builder[4]}" \
+            "${builder[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          hybrid_stage="$(scripts/publish_image.sh "${hybrid[0]}:${hybrid[1]}" \
+            "${hybrid[0]}" "${hybrid[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
+            "${RELEASE_SHA}" "${hybrid[2]}" "${hybrid[3]}" "${hybrid[4]}" \
+            "${hybrid[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          {
+            printf 'NODE_RUNTIME_STAGE=%s\n' "${node_runtime_stage}"
+            printf 'NODE_BUILDER_STAGE=%s\n' "${node_builder_stage}"
+            printf 'PYTHON_NODE_RUNTIME_STAGE=%s\n' "${hybrid_stage}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Reverify live authority before immutable promotion
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" \
+            --family python --family node)"
+          case "${actual_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
+            --policy .gitea/release-tag-protection.json \
+            --output "${RUNTIME_RELEASE_ROOT}/tag-authority-promote.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "promote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Promote verified Python indexes and OpenVEX
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
         env:
@@ -334,44 +708,25 @@ jobs:
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          scripts/publish_image.sh \
-            "python-runtime:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/python-runtime" \
-            "${RUNTIME_TAG}" \
-            "${CI_KIT_PUBLISH_ROOT}" \
-            preflight >/dev/null
-          scripts/publish_image.sh \
-            "python-builder:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/python-builder" \
-            "${BUILDER_TAG}" \
-            "${CI_KIT_PUBLISH_ROOT}" \
-            preflight >/dev/null
-          runtime_ref="$(
-            scripts/publish_image.sh \
-              "python-runtime:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/python-runtime" \
-              "${RUNTIME_TAG}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
-          builder_ref="$(
-            scripts/publish_image.sh \
-              "python-builder:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/python-builder" \
-              "${BUILDER_TAG}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
-          attestation_ref="$(
-            scripts/publish_attestation.sh \
-              "${runtime_ref}" \
-              "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
-              "${SOURCE_ROOT}/security/openvex.json" \
-              "${SOURCE_ROOT}/security/cosign.pub" \
-              "${COSIGN_IMAGE}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
+          material="${PYTHON_IMAGE##*@}"
+          runtime_ref="$(scripts/publish_image.sh "${PYTHON_RUNTIME_STAGE}" \
+            gitea.misaka.ai/inator3000/python-runtime "${RUNTIME_TAG}" \
+            "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${RUNTIME_VERSION}" \
+            python-runtime runtime RUNTIME_VERSION "${material}" \
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          builder_ref="$(scripts/publish_image.sh "${PYTHON_BUILDER_STAGE}" \
+            gitea.misaka.ai/inator3000/python-builder "${BUILDER_TAG}" \
+            "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${BUILDER_VERSION}" \
+            python-builder builder BUILDER_VERSION "${material}" \
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          attestation_ref="$(scripts/publish_attestation.sh \
+            "${runtime_ref}" "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
+            "${SOURCE_ROOT}/security/openvex.json" "${SOURCE_ROOT}/security/cosign.pub" \
+            "${COSIGN_IMAGE}" "${CI_KIT_PUBLISH_ROOT}")"
           {
             echo "## Immutable Python base images"
             echo
@@ -380,56 +735,40 @@ jobs:
             echo "\`PYTHON_BUILDER_IMAGE=${builder_ref}\`"
             echo
             echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
+            echo
+            echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
+            echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
+            echo
+            echo "Runner base image: \`${INATOR_RELEASE_BASE_IMAGE}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Publish immutable Node digest-addressed images
+      - name: Promote verified Node indexes
         if: ${{ startsWith(gitea.ref, 'refs/tags/node-') }}
         shell: bash
         env:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          scripts/publish_image.sh \
-            "node-runtime:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/node-runtime" \
-            "${NODE_RUNTIME_TAG}" \
-            "${CI_KIT_PUBLISH_ROOT}" \
-            preflight >/dev/null
-          scripts/publish_image.sh \
-            "node-builder:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/node-builder" \
-            "${NODE_BUILDER_TAG}" \
-            "${CI_KIT_PUBLISH_ROOT}" \
-            preflight >/dev/null
-          scripts/publish_image.sh \
-            "python-node-runtime:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/python-node-runtime" \
-            "${PYTHON_NODE_RUNTIME_TAG}" \
-            "${CI_KIT_PUBLISH_ROOT}" \
-            preflight >/dev/null
-          node_runtime_ref="$(
-            scripts/publish_image.sh \
-              "node-runtime:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/node-runtime" \
-              "${NODE_RUNTIME_TAG}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
-          node_builder_ref="$(
-            scripts/publish_image.sh \
-              "node-builder:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/node-builder" \
-              "${NODE_BUILDER_TAG}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
-          python_node_runtime_ref="$(
-            scripts/publish_image.sh \
-              "python-node-runtime:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/python-node-runtime" \
-              "${PYTHON_NODE_RUNTIME_TAG}" \
-              "${CI_KIT_PUBLISH_ROOT}"
-          )"
+          materials="${NODE_IMAGE##*@},${PYTHON_IMAGE##*@}"
+          node_runtime_ref="$(scripts/publish_image.sh "${NODE_RUNTIME_STAGE}" \
+            gitea.misaka.ai/inator3000/node-runtime "${NODE_RUNTIME_TAG}" \
+            "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${NODE_RUNTIME_VERSION}" \
+            node-runtime node-runtime NODE_RUNTIME_VERSION "${materials}" \
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          node_builder_ref="$(scripts/publish_image.sh "${NODE_BUILDER_STAGE}" \
+            gitea.misaka.ai/inator3000/node-builder "${NODE_BUILDER_TAG}" \
+            "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${NODE_BUILDER_VERSION}" \
+            node-builder node-builder NODE_BUILDER_VERSION "${materials}" \
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+          hybrid_ref="$(scripts/publish_image.sh "${PYTHON_NODE_RUNTIME_STAGE}" \
+            gitea.misaka.ai/inator3000/python-node-runtime "${PYTHON_NODE_RUNTIME_TAG}" \
+            "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${PYTHON_NODE_RUNTIME_VERSION}" \
+            python-node-runtime python-node-runtime PYTHON_NODE_RUNTIME_VERSION \
+            "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
           {
             echo "## Immutable Node base images"
             echo
@@ -437,41 +776,45 @@ jobs:
             echo
             echo "\`NODE_BUILDER_IMAGE=${node_builder_ref}\`"
             echo
-            echo "\`PYTHON_NODE_RUNTIME_IMAGE=${python_node_runtime_ref}\`"
+            echo "\`PYTHON_NODE_RUNTIME_IMAGE=${hybrid_ref}\`"
+            echo
+            echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
+            echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
+            echo
+            echo "Runner base image: \`${INATOR_RELEASE_BASE_IMAGE}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Remove local canary tags
+      - name: Scrub the disposable release runner
         if: ${{ always() }}
         shell: bash
         run: |
-          docker image rm \
-            "python-runtime:sha-${GITHUB_SHA}" \
-            "python-builder:sha-${GITHUB_SHA}" \
-            "node-runtime:sha-${GITHUB_SHA}" \
-            "node-builder:sha-${GITHUB_SHA}" \
-            "python-node-runtime:sha-${GITHUB_SHA}" \
-            >/dev/null 2>&1 || true
-          if [ -n "${CI_KIT_PUBLISH_ROOT:-}" ]; then
-            case "${CI_KIT_PUBLISH_ROOT}" in
-              "${RUNNER_TEMP:?}"/runtime-ci-kit.*)
-                rm -rf -- "${CI_KIT_PUBLISH_ROOT}"
-                ;;
-              *)
-                echo "Refusing to remove an unexpected ci-kit path" >&2
-                exit 1
-                ;;
+          set -euo pipefail
+          docker rm -f $(docker ps -aq) >/dev/null 2>&1 || true
+          if [ -n "${RUNTIME_RELEASE_ROOT:-}" ]; then
+            case "${RUNTIME_RELEASE_ROOT}" in
+              "${RUNNER_TEMP:?}"/runtime-release.*) rm -rf -- "${RUNTIME_RELEASE_ROOT}" ;;
+              *) echo "refusing unexpected runtime release root" >&2; exit 1 ;;
             esac
           fi
+          echo "Runner controller must now destroy instance ${INATOR_RELEASE_INSTANCE_ID:?}"
+
   release-ready:
     name: release-ready
     if: ${{ always() }}
-    needs: [validate, images]
+    needs: [validate, images, publish]
     runs-on: ubuntu-latest
     steps:
       - name: Require successful image gates
         env:
           IMAGES_RESULT: ${{ needs.images.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          RELEASE_REF: ${{ gitea.ref }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
         run: |
           test "${VALIDATE_RESULT}" = success
           test "${IMAGES_RESULT}" = success
+          case "${RELEASE_REF}" in
+            refs/tags/python-*|refs/tags/node-*) test "${PUBLISH_RESULT}" = success ;;
+            *) test "${PUBLISH_RESULT}" = skipped ;;
+          esac

@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "${EVENT_NAME}" = push
           test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
-          [[ "${RELEASE_REF}" =~ ^refs/tags/signer-[A-Za-z0-9._+-]+$ ]]
+          [[ "${RELEASE_REF}" =~ ^refs/tags/signer-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$ ]]
           [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
           test "${RELEASE_REF_PROTECTED}" = true
           test "${INATOR_RELEASE_DISPOSABLE:-}" = 1
@@ -38,6 +38,9 @@ jobs:
           [[ "${INATOR_RELEASE_BASE_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
           boot_id="$(cat /proc/sys/kernel/random/boot_id)"
           test "${boot_id}" = "${INATOR_RELEASE_BOOT_ID:-}"
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          export DOCKER_CONTEXT=default
+          unset DOCKER_CONFIG BUILDX_BUILDER
           test -S /var/run/docker.sock
           test -z "$(docker ps -aq)"
           test -z "$(docker volume ls -q)"
@@ -61,7 +64,12 @@ jobs:
           docker buildx version >/dev/null
           release_root="$(mktemp -d "${RUNNER_TEMP:?}/signer-release.XXXXXX")"
           chmod 700 "${release_root}"
-          printf 'RELEASE_ROOT=%s\n' "${release_root}" >> "${GITHUB_ENV}"
+          {
+            printf 'RELEASE_ROOT=%s\n' "${release_root}"
+            printf 'DOCKER_HOST=unix:///var/run/docker.sock\n'
+            printf 'DOCKER_CONTEXT=default\n'
+            printf 'BUILDX_BUILDER=\n'
+          } >> "${GITHUB_ENV}"
           {
             printf 'instance_id=%s\n' "${INATOR_RELEASE_INSTANCE_ID}"
             printf 'boot_id=%s\n' "${boot_id}"
@@ -73,8 +81,13 @@ jobs:
             docker info
           } > "${release_root}/runner-evidence.txt"
           chmod 444 "${release_root}/runner-evidence.txt"
+          runner_evidence_sha256="sha256:$(
+            sha256sum "${release_root}/runner-evidence.txt" | awk '{ print $1 }'
+          )"
+          printf 'RELEASE_RUNNER_EVIDENCE_SHA256=%s\n' \
+            "${runner_evidence_sha256}" >> "${GITHUB_ENV}"
 
-      - name: Check out exact protected tag and pinned ci-kit
+      - name: Hermetically check out the exact protected tag and pinned ci-kit
         shell: bash
         env:
           RELEASE_REF: ${{ gitea.ref }}
@@ -88,7 +101,10 @@ jobs:
             *$'\n'*|*$'\r'*) exit 1 ;;
           esac
           source_root="${RELEASE_ROOT}/source"
+          ci_kit_root="${source_root}/.ci/ci-kit"
+          git_home="${RELEASE_ROOT}/git-home"
           askpass="${RELEASE_ROOT}/source-askpass"
+          mkdir -m 700 "${source_root}" "${ci_kit_root}" "${git_home}"
           install -m 700 /dev/null "${askpass}"
           cat > "${askpass}" <<'EOF'
           #!/bin/sh
@@ -97,23 +113,36 @@ jobs:
             *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
           esac
           EOF
-          export GIT_ASKPASS="${askpass}"
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_AUTH_USER="${SOURCE_USER}"
-          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
-          unset SOURCE_USER SOURCE_PASSWORD
-          git init --initial-branch main "${source_root}"
-          git -C "${source_root}" remote add origin \
+          git_safe() {
+            /usr/bin/env -i \
+              HOME="${git_home}" XDG_CONFIG_HOME="${git_home}/.config" \
+              PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              GIT_ALLOW_PROTOCOL=https GIT_ATTR_NOSYSTEM=1 \
+              GIT_CONFIG_COUNT=4 GIT_CONFIG_GLOBAL=/dev/null \
+              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+              GIT_CONFIG_KEY_1=protocol.file.allow GIT_CONFIG_VALUE_1=never \
+              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never \
+              GIT_CONFIG_KEY_3=http.followRedirects GIT_CONFIG_VALUE_3=false \
+              GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null \
+              GIT_PROTOCOL_FROM_USER=0 GIT_TERMINAL_PROMPT=0 \
+              GIT_ASKPASS="${askpass}" GIT_ASKPASS_REQUIRE=force \
+              GIT_AUTH_USER="${SOURCE_USER}" \
+              GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}" \
+              /usr/bin/git "$@"
+          }
+          git_safe -C "${source_root}" init --initial-branch main
+          git_safe -C "${source_root}" remote add origin \
             https://gitea.misaka.ai/inator3000/runtime-images.git
-          git -C "${source_root}" fetch --no-tags origin \
-            "+refs/heads/main:refs/remotes/origin/main" \
-            "+${RELEASE_REF}:${RELEASE_REF}"
-          tag_commit="$(git -C "${source_root}" rev-parse "${RELEASE_REF}^{commit}")"
-          main_commit="$(git -C "${source_root}" rev-parse refs/remotes/origin/main)"
+          git_safe -C "${source_root}" fetch --force --no-tags origin \
+            "+refs/heads/main:refs/runtime-release/main" \
+            "+${RELEASE_REF}:refs/runtime-release/tag"
+          tag_commit="$(git_safe -C "${source_root}" rev-parse refs/runtime-release/tag^{commit})"
+          main_commit="$(git_safe -C "${source_root}" rev-parse refs/runtime-release/main)"
           test "${tag_commit}" = "${RELEASE_SHA}"
           test "${main_commit}" = "${RELEASE_SHA}"
-          git -C "${source_root}" checkout --detach "${RELEASE_SHA}"
-          test -z "$(git -C "${source_root}" status --porcelain=v1 --untracked-files=all)"
+          git_safe -C "${source_root}" checkout --detach "${RELEASE_SHA}"
+          test "$(git_safe -C "${source_root}" rev-parse HEAD)" = "${RELEASE_SHA}"
+          test -z "$(git_safe -C "${source_root}" status --porcelain=v1 --untracked-files=all)"
           ci_kit_revision="$(
             python3 - "${source_root}/versions.json" <<'PY'
           import json
@@ -126,34 +155,51 @@ jobs:
           print(revision)
           PY
           )"
-          mkdir -p "${source_root}/.ci/ci-kit"
-          git -C "${source_root}/.ci/ci-kit" init --initial-branch main
-          git -C "${source_root}/.ci/ci-kit" remote add origin \
+          git_safe -C "${ci_kit_root}" init --initial-branch main
+          git_safe -C "${ci_kit_root}" remote add origin \
             https://gitea.misaka.ai/inator3000/ci-kit.git
-          git -C "${source_root}/.ci/ci-kit" fetch --no-tags origin \
+          git_safe -C "${ci_kit_root}" fetch --no-tags origin "${ci_kit_revision}"
+          git_safe -C "${ci_kit_root}" checkout --detach \
             "${ci_kit_revision}"
-          git -C "${source_root}/.ci/ci-kit" checkout --detach \
-            "${ci_kit_revision}"
-          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          test "$(git_safe -C "${ci_kit_root}" rev-parse HEAD)" = "${ci_kit_revision}"
+          test -z "$(git_safe -C "${ci_kit_root}" status --porcelain=v1 --untracked-files=all)"
           rm -f -- "${askpass}"
+          unset SOURCE_USER SOURCE_PASSWORD
           printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
 
-      - name: Verify live branch authority and exact release tag
+      - name: Verify live branch and tag authority for the exact release
         shell: bash
         env:
+          EVENT_NAME: ${{ gitea.event_name }}
           GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
           expected_tag="$(python3 scripts/manifest.py signer-release-tag)"
-          test "${RELEASE_REF}" = "refs/tags/${expected_tag}"
+          test "${actual_tag}" = "${expected_tag}"
           python3 scripts/verify_signer_release_authority.py \
             --revision "${RELEASE_SHA}" \
-            --output "${RELEASE_ROOT}/authority.json"
+            --output "${RELEASE_ROOT}/branch-authority-initial.json"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' \
+            --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-initial.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-initial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Validate exact source without release credentials
         shell: bash
@@ -164,7 +210,10 @@ jobs:
           python3 -m compileall -q patches scripts tests
           bash -n \
             scripts/run_signer_bundle_tool.sh \
-            scripts/scan_signer_bundle.sh
+            scripts/scan_signer_bundle.sh \
+            scripts/hermetic_git.sh \
+            scripts/refetch_release_tag.sh \
+            scripts/publish_image.sh
 
       - name: Fetch exact hash-verified signer wheels with read-only credentials
         shell: bash
@@ -192,11 +241,12 @@ jobs:
               --pull \
               --no-cache \
               --target signer-runtime \
-              --provenance=mode=max \
-              --sbom=true \
+              --attest type=provenance,mode=max,version=v1 \
+              --attest type=sbom \
               --build-context "signer_wheels=${SIGNER_WHEELS}" \
               --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
               --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
+              --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
               --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
               --build-arg "UV_VERSION=${UV_VERSION}" \
               --build-arg "UV_SHA256=${UV_SHA256}" \
@@ -215,8 +265,8 @@ jobs:
               .
             scripts/verify_signer_image.sh "${image}" "${RELEASE_SHA}"
           }
-          first_image="signer-runtime:first-${RELEASE_SHA}"
-          second_image="signer-runtime:second-${RELEASE_SHA}"
+          first_image="gitea.misaka.ai/inator3000/signer-runtime:${SIGNER_TAG}"
+          second_image="signer-runtime:repro-${RELEASE_SHA}"
           build_signer "${first_image}"
           docker builder prune --all --force >/dev/null
           build_signer "${second_image}"
@@ -324,187 +374,181 @@ jobs:
           sha256sum "${bundle_root}"/* > "${RELEASE_ROOT}/frozen-digests.txt"
           printf 'SIGNER_BUNDLE_ROOT=%s\n' "${bundle_root}" >> "${GITHUB_ENV}"
 
-      - name: Reverify authority and tag before image publication
+      - name: Preflight every immutable signer output
         shell: bash
         env:
+          GITEA_PACKAGE_USER: ${{ secrets.SIGNER_BUNDLE_WRITE_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.SIGNER_BUNDLE_WRITE_TOKEN }}
+          REGISTRY_USER: ${{ secrets.SIGNER_REGISTRY_WRITE_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.SIGNER_REGISTRY_WRITE_TOKEN }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+          material="${PYTHON_IMAGE##*@}"
+          scripts/publish_image.sh \
+            "gitea.misaka.ai/inator3000/signer-runtime:${SIGNER_TAG}" \
+            gitea.misaka.ai/inator3000/signer-runtime \
+            "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" preflight \
+            "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
+            signer-runtime SIGNER_VERSION "${material}" \
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+          python3 scripts/publish_signer_bundle.py \
+            --preflight --version "${SIGNER_VERSION}" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.spdx.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.grype.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.intoto.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.release.json" \
+            "${SIGNER_BUNDLE_ROOT}/SHA256SUMS" \
+            > "${RELEASE_ROOT}/preflight-bundle-digests.txt"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Reverify live authority immediately before staged image publication
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
           GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
           SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
           SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test "${EVENT_NAME}" = push
           test "${RELEASE_REF_PROTECTED}" = true
           cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
+          test "${actual_tag}" = "$(python3 scripts/manifest.py signer-release-tag)"
           python3 scripts/verify_signer_release_authority.py \
             --revision "${RELEASE_SHA}" \
-            --output "${RELEASE_ROOT}/authority-final.json"
-          python3 - \
-            "${RELEASE_ROOT}/authority.json" \
-            "${RELEASE_ROOT}/authority-final.json" <<'PY'
-          import json
-          import sys
-          with open(sys.argv[1], encoding="utf-8") as source:
-              initial = json.load(source)
-          with open(sys.argv[2], encoding="utf-8") as source:
-              final = json.load(source)
-          stable = (
-              "branch_response_sha256",
-              "context",
-              "protection_response_sha256",
-              "repository",
-              "revision",
-              "schema",
-              "status_id",
-          )
-          if any(initial.get(field) != final.get(field) for field in stable):
-              raise SystemExit("release authority changed before publication")
-          PY
-          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
-          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
-            *$'\n'*|*$'\r'*) exit 1 ;;
-          esac
-          audit_ref="refs/runtime-release-audit/image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          askpass="${RELEASE_ROOT}/image-tag-askpass"
-          install -m 700 /dev/null "${askpass}"
-          cleanup_tag_audit() {
-            git update-ref -d "${audit_ref}" >/dev/null 2>&1 || true
-            rm -f -- "${askpass}"
-          }
-          trap cleanup_tag_audit EXIT INT TERM
-          cat > "${askpass}" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
-            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
-          esac
-          EOF
-          export GIT_ASKPASS="${askpass}"
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_AUTH_USER="${SOURCE_USER}"
-          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
-          unset SOURCE_USER SOURCE_PASSWORD
-          git fetch --force --no-tags origin "+${RELEASE_REF}:${audit_ref}"
-          test "$(git rev-parse "${audit_ref}^{commit}")" = "${RELEASE_SHA}"
-          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
-          cleanup_tag_audit
-          trap - EXIT INT TERM
+            --output "${RELEASE_ROOT}/branch-authority-stage.json"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-stage.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
-      - name: Publish the immutable signer image
+      - name: Publish and verify a random staged signer image index
         shell: bash
         env:
           REGISTRY_USER: ${{ secrets.SIGNER_REGISTRY_WRITE_USER }}
           REGISTRY_PASSWORD: ${{ secrets.SIGNER_REGISTRY_WRITE_TOKEN }}
+          RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
-          scripts/publish_image.sh \
-            "${SIGNER_IMAGE_ID}" \
-            gitea.misaka.ai/inator3000/signer-runtime \
-            "${SIGNER_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
-            preflight >/dev/null
-          signer_ref="$(
+          material="${PYTHON_IMAGE##*@}"
+          staged_ref="$(
             scripts/publish_image.sh \
-              "${SIGNER_IMAGE_ID}" \
+              "gitea.misaka.ai/inator3000/signer-runtime:${SIGNER_TAG}" \
               gitea.misaka.ai/inator3000/signer-runtime \
-              "${SIGNER_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" stage \
+              "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
+              signer-runtime SIGNER_VERSION "${material}" \
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}"
           )"
-          [[ "${signer_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
-          attestation_root="$(mktemp -d "${RELEASE_ROOT}/remote-attestations.XXXXXX")"
-          docker_config="${attestation_root}/docker"
-          mkdir -m 700 "${docker_config}"
-          cleanup_attestation_auth() {
-            rm -rf -- "${attestation_root}"
-          }
-          trap cleanup_attestation_auth EXIT INT TERM
-          if ! printf '%s' "${REGISTRY_PASSWORD}" \
-            | DOCKER_CONFIG="${docker_config}" docker login \
-                --username "${REGISTRY_USER}" \
-                --password-stdin \
-                gitea.misaka.ai >/dev/null; then
-            echo "registry login for remote attestation verification failed" >&2
-            exit 1
-          fi
-          DOCKER_CONFIG="${docker_config}" docker buildx imagetools inspect \
-            "${signer_ref}" \
-            --format '{{ json .SBOM.SPDX }}' \
-            > "${attestation_root}/sbom.json"
-          DOCKER_CONFIG="${docker_config}" docker buildx imagetools inspect \
-            "${signer_ref}" \
-            --format '{{ json .Provenance.SLSA }}' \
-            > "${attestation_root}/provenance.json"
-          python3 - \
-            "${attestation_root}/sbom.json" \
-            "${attestation_root}/provenance.json" <<'PY'
-          import json
-          import os
-          import sys
-
-          for kind, path in zip(("SBOM", "provenance"), sys.argv[1:], strict=True):
-              if os.path.islink(path) or not os.path.isfile(path):
-                  raise SystemExit(f"remote {kind} result is not a regular file")
-              if not 1 <= os.path.getsize(path) <= 16 * 1024 * 1024:
-                  raise SystemExit(f"remote {kind} result size is invalid")
-              with open(path, encoding="utf-8") as source:
-                  document = json.load(source)
-              if not isinstance(document, (dict, list)) or not document:
-                  raise SystemExit(f"published image has no remote {kind} attestation")
-          PY
-          cleanup_attestation_auth
-          trap - EXIT INT TERM
-          printf 'PUBLISHED_SIGNER_REF=%s\n' "${signer_ref}" >> "${GITHUB_ENV}"
+          [[ "${staged_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
+          printf 'STAGED_SIGNER_REF=%s\n' "${staged_ref}" >> "${GITHUB_ENV}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
-      - name: Refetch exact protected tag before bundle publication
+      - name: Reverify live authority immediately before immutable image promotion
         shell: bash
         env:
+          EVENT_NAME: ${{ gitea.event_name }}
           GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
           SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
           SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test "${EVENT_NAME}" = push
           test "${RELEASE_REF_PROTECTED}" = true
           cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
+          test "${actual_tag}" = "$(python3 scripts/manifest.py signer-release-tag)"
           python3 scripts/verify_signer_release_authority.py \
             --revision "${RELEASE_SHA}" \
-            --output "${RELEASE_ROOT}/authority-bundle.json"
-          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
-          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
-            *$'\n'*|*$'\r'*) exit 1 ;;
-          esac
-          audit_ref="refs/runtime-release-audit/bundle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          askpass="${RELEASE_ROOT}/bundle-tag-askpass"
-          install -m 700 /dev/null "${askpass}"
-          cleanup_tag_audit() {
-            git update-ref -d "${audit_ref}" >/dev/null 2>&1 || true
-            rm -f -- "${askpass}"
-          }
-          trap cleanup_tag_audit EXIT INT TERM
-          cat > "${askpass}" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
-            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
-          esac
-          EOF
-          export GIT_ASKPASS="${askpass}"
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_AUTH_USER="${SOURCE_USER}"
-          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
-          unset SOURCE_USER SOURCE_PASSWORD
-          git fetch --force --no-tags origin "+${RELEASE_REF}:${audit_ref}"
-          test "$(git rev-parse "${audit_ref}^{commit}")" = "${RELEASE_SHA}"
-          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
-          cleanup_tag_audit
-          trap - EXIT INT TERM
+            --output "${RELEASE_ROOT}/branch-authority-promote.json"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-promote.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-promote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Promote and reread the immutable signer image index
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.SIGNER_REGISTRY_WRITE_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.SIGNER_REGISTRY_WRITE_TOKEN }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+          material="${PYTHON_IMAGE##*@}"
+          signer_ref="$(
+            scripts/publish_image.sh "${STAGED_SIGNER_REF}" \
+              gitea.misaka.ai/inator3000/signer-runtime \
+              "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" promote \
+              "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
+              signer-runtime SIGNER_VERSION "${material}" \
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}"
+          )"
+          [[ "${signer_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
+          printf 'PUBLISHED_SIGNER_REF=%s\n' "${signer_ref}" >> "${GITHUB_ENV}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Reverify live authority immediately before bundle publication
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = push
+          test "${RELEASE_REF_PROTECTED}" = true
+          cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
+          test "${actual_tag}" = "$(python3 scripts/manifest.py signer-release-tag)"
+          python3 scripts/verify_signer_release_authority.py \
+            --revision "${RELEASE_SHA}" \
+            --output "${RELEASE_ROOT}/branch-authority-bundle.json"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-bundle.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-bundle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
       - name: Publish and reread the immutable six-file bundle
@@ -550,7 +594,11 @@ jobs:
             echo
             echo "\`SIGNER_EVIDENCE_SHA256=${evidence_sha}\`"
             echo
+            echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
             echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
+            echo
+            echo "Runner base image: \`${INATOR_RELEASE_BASE_IMAGE}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Scrub the disposable runner workspace

@@ -1009,7 +1009,7 @@ def attest(
                     {"name": sbom.name, "sha256": sbom_digest},
                     {"name": scan.name, "sha256": scan_digest},
                 ],
-                "metadata": {"invocationId": identity["source_revision"]},
+                "metadata": {"invocationID": identity["source_revision"]},
             },
         },
         "predicateType": "https://slsa.dev/provenance/v1",

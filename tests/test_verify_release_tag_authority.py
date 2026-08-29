@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import copy
+import hashlib
+import unittest
+from typing import Any
+
+from scripts.verify_release_tag_authority import (
+    TagAuthorityError,
+    canonical_json,
+    evaluate,
+)
+
+REVISION = "a" * 40
+TAG = "signer-3.14.6-r2"
+POLICY = [
+    {
+        "namePattern": "node-*",
+        "whitelistTeams": [],
+        "whitelistUsernames": ["asuka"],
+    },
+    {
+        "namePattern": "python-*",
+        "whitelistTeams": [],
+        "whitelistUsernames": ["asuka"],
+    },
+    {
+        "namePattern": "signer-*",
+        "whitelistTeams": [],
+        "whitelistUsernames": ["asuka"],
+    },
+]
+
+
+class FakeFetcher:
+    def __init__(self) -> None:
+        self.tag: dict[str, Any] = {
+            "commit": {"sha": REVISION},
+            "id": "b" * 40,
+            "name": TAG,
+        }
+        self.protections: list[dict[str, Any]] = [
+            {
+                "id": index,
+                "name_pattern": rule["namePattern"],
+                "whitelist_teams": rule["whitelistTeams"],
+                "whitelist_usernames": rule["whitelistUsernames"],
+            }
+            for index, rule in enumerate(POLICY, start=5)
+        ]
+        self.tag_reads = 0
+        self.total_override: str | None = None
+
+    def get(self, path: str) -> tuple[Any, str, str | None]:
+        if "/tag_protections?" in path:
+            document: Any = copy.deepcopy(self.protections)
+            total = self.total_override or str(len(document))
+        elif "/tags/" in path:
+            self.tag_reads += 1
+            document = copy.deepcopy(self.tag)
+            total = None
+        else:
+            raise AssertionError(path)
+        return document, hashlib.sha256(canonical_json(document)).hexdigest(), total
+
+
+class ReleaseTagAuthorityTests(unittest.TestCase):
+    def test_accepts_the_live_exact_tag_and_family_protection(self) -> None:
+        receipt = evaluate(
+            FakeFetcher(),
+            tag=TAG,
+            revision=REVISION,
+            required_pattern="signer-*",
+            policy=POLICY,
+        )
+        self.assertEqual(receipt["tag"], TAG)
+        self.assertEqual(receipt["revision"], REVISION)
+        self.assertEqual(receipt["protection_id"], 7)
+
+    def test_rejects_an_unprotected_or_ambiguous_tag(self) -> None:
+        for protections in (
+            [],
+            [
+                *FakeFetcher().protections,
+                {
+                    "id": 99,
+                    "name_pattern": "*",
+                    "whitelist_teams": [],
+                    "whitelist_usernames": ["attacker"],
+                },
+            ],
+        ):
+            with self.subTest(protections=protections):
+                fetcher = FakeFetcher()
+                fetcher.protections = protections
+                with self.assertRaises(TagAuthorityError):
+                    evaluate(
+                        fetcher,
+                        tag=TAG,
+                        revision=REVISION,
+                        required_pattern="signer-*",
+                        policy=POLICY,
+                    )
+
+    def test_rejects_a_tag_that_moves_during_verification(self) -> None:
+        class MovingFetcher(FakeFetcher):
+            def get(self, path: str) -> tuple[Any, str, str | None]:
+                if "/tags/" in path and self.tag_reads == 1:
+                    self.tag["commit"]["sha"] = "c" * 40
+                return super().get(path)
+
+        with self.assertRaisesRegex(TagAuthorityError, "changed"):
+            evaluate(
+                MovingFetcher(),
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="signer-*",
+                policy=POLICY,
+            )
+
+    def test_rejects_a_truncated_protection_inventory(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.total_override = "4"
+        with self.assertRaisesRegex(TagAuthorityError, "inventory"):
+            evaluate(
+                fetcher,
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="signer-*",
+                policy=POLICY,
+            )
+
+    def test_rejects_the_wrong_family_policy(self) -> None:
+        with self.assertRaisesRegex(TagAuthorityError, "input"):
+            evaluate(
+                FakeFetcher(),
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="python-*",
+                policy=POLICY,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -210,19 +210,6 @@ class RuntimeImageContractTests(unittest.TestCase):
                 (ROOT / target["predicate"]).read_bytes()
             ).hexdigest(),
         )
-        attest_workflow = (
-            ROOT / ".gitea/workflows/attest-existing.yml"
-        ).read_text()
-        self.assertIn("workflow_dispatch:", attest_workflow)
-        self.assertNotIn("pull_request:", attest_workflow)
-        self.assertIn(
-            "scripts/attestation_target.py shell",
-            attest_workflow,
-        )
-        self.assertIn(
-            "scripts/publish_attestation.sh",
-            attest_workflow,
-        )
 
 
 if __name__ == "__main__":

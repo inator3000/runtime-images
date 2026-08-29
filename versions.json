@@ -49,7 +49,7 @@
     }
   },
   "ciKit": {
-    "revision": "1664de1464a09c91a06ff645f024db0fc565c986"
+    "revision": "96844c064b05ff35a96954c8fd5a724f9fb74f96"
   },
   "cosign": {
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",

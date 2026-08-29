@@ -1,0 +1,27 @@
+{
+  "repository": "inator3000/runtime-images",
+  "rules": [
+    {
+      "namePattern": "node-*",
+      "whitelistTeams": [],
+      "whitelistUsernames": [
+        "asuka"
+      ]
+    },
+    {
+      "namePattern": "python-*",
+      "whitelistTeams": [],
+      "whitelistUsernames": [
+        "asuka"
+      ]
+    },
+    {
+      "namePattern": "signer-*",
+      "whitelistTeams": [],
+      "whitelistUsernames": [
+        "asuka"
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}

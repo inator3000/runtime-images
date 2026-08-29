@@ -117,6 +117,35 @@ class PublishSignerBundleTests(unittest.TestCase):
             )
             self.assertEqual(transport.put_calls, 0)
 
+    def test_preflight_rejects_conflicts_without_uploading_missing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = make_bundle(Path(temporary))
+            version = "3.14.6-agent-kit0.2.0-r2"
+
+            clean = FakeTransport()
+            result = publisher.publish_files(
+                version=version,
+                files=paths,
+                transport=clean,
+                preflight=True,
+            )
+            self.assertEqual(set(result), publisher.EXPECTED_FILES)
+            self.assertEqual(clean.put_calls, 0)
+            self.assertEqual(clean.request_calls, 6)
+
+            conflict = FakeTransport()
+            conflict.files[
+                publisher._path(version, "inator-signer-rootfs.release.json")
+            ] = b"different"
+            with self.assertRaisesRegex(PublishError, "different bytes"):
+                publisher.publish_files(
+                    version=version,
+                    files=paths,
+                    transport=conflict,
+                    preflight=True,
+                )
+            self.assertEqual(conflict.put_calls, 0)
+
     def test_conflicting_remote_file_fails_before_any_upload(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             paths = make_bundle(Path(temporary))

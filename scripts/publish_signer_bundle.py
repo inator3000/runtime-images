@@ -352,7 +352,11 @@ def _validated_paths(files: list[Path]) -> list[Path]:
 
 
 def publish_files(
-    *, version: str, files: list[Path], transport: Transport
+    *,
+    version: str,
+    files: list[Path],
+    transport: Transport,
+    preflight: bool = False,
 ) -> dict[str, str]:
     if not SAFE_COMPONENT.fullmatch(version):
         raise PublishError("signer bundle version is invalid")
@@ -384,6 +388,8 @@ def publish_files(
                 )
                 for snapshot in snapshots
             }
+            if preflight:
+                return {snapshot.name: snapshot.sha256 for snapshot in snapshots}
             for snapshot in snapshots:
                 snapshot.assert_unchanged()
                 if existing[snapshot.name]:
@@ -418,12 +424,18 @@ def publish_files(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
+    parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="validate every remote filename without uploading missing files",
+    )
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     try:
         digests = publish_files(
             version=args.version,
             files=args.files,
+            preflight=args.preflight,
             transport=HttpsTransport(
                 username=os.environ.get("GITEA_PACKAGE_USER", ""),
                 password=os.environ.get("GITEA_PACKAGE_PASSWORD", ""),

@@ -24,8 +24,43 @@ the runtime and builder retain identical OpenSSL userspace.
 the matching immutable tag: `python-<python-version>-r<revision>` for Python or
 `node-<node-version>-r<revision>` for Node. Consumers must authenticate to the
 private registry and pin the registry digest, never a tag alone. Publication is
-serialized and can resume only when an existing tag resolves to the exact image
-that passed the same commit's gates.
+serialized and never intentionally overwrites a final tag. A retry accepts an
+existing tag only after raw OCI verification proves the same runnable manifest,
+release identity, pinned bases, SBOM and SLSA v1 provenance; the surrounding
+attestation index may differ between otherwise identical BuildKit invocations.
+
+## CI and release boundary
+
+Pull requests and `main` build, verify and scan all five non-signer image targets
+on the persistent `inator-dev` runner. That job is deliberately credential-free:
+it receives no registry, Cosign, source or authority secret and cannot publish.
+Python and Node tag pushes rebuild the relevant candidates on `inator-release`,
+the same dedicated label used by signer releases. There is no manual-dispatch
+publication workflow.
+
+`inator-release` must resolve to a newly booted one-shot VM with an empty Docker
+containerd image store. Its controller supplies and independently validates the
+`INATOR_RELEASE_*` lifecycle evidence, revokes the ephemeral runner registration,
+and destroys the VM and disk after success, failure, cancellation or timeout.
+The runner evidence digest is bound into each published image's BuildKit
+provenance. This repository currently has no `inator-release` runner, so all
+release tags remain deliberately dormant until that controller is provisioned.
+
+Every publication boundary requires a push event, `gitea.ref_protected`, a live
+tag that still resolves to the event commit, a hermetic exact-tag refetch, and a
+live tag-protection inventory identical to
+`.gitea/release-tag-protection.json`. The reviewed current inventory is exactly
+`python-*`, `node-*` and `signer-*`; each permits user `asuka` and no teams. The
+Gitea audit token therefore needs repository-admin access to read tag protection.
+
+Images first publish under a random same-repository staging tag. The workflow
+then traverses the raw OCI index, runnable manifest, configuration, attestation
+manifest and in-toto statement blobs; it requires the exact linux/amd64 subject,
+SPDX predicate, SLSA v1 BuildKit type, build arguments, pinned base digests and
+runner-evidence binding before copying the verified index bytes to the final
+name. Operators must also configure registry-side immutability for final release
+tags: the client refuses known overwrites, but only the registry can close a
+concurrent create race atomically.
 
 The base OpenVEX and source-hash evidence describe CPython remediation. Final
 application images are still scanned independently by `ci-kit`; application
@@ -83,11 +118,11 @@ set again before a root-owned atomic install.
 reserved for a newly booted one-shot VM with a fresh Docker state, no production
 network or mounts, and distinct read, registry-write and bundle-write
 credentials. The controller must revoke the ephemeral runner registration and
-destroy its VM and disk after every success, failure or timeout. Until that
-external lifecycle is provisioned and evidenced, no signer tag is created and
-the release workflow remains deliberately dormant. A release runner never
-receives a product signing key; the offline appliance never receives a Docker
-socket or permission to run Gitea Actions.
+destroy its VM and disk after every success, failure, cancellation or timeout.
+Until that external lifecycle is provisioned and evidenced, no signer tag is
+created and the release workflow remains deliberately dormant. A release runner
+never receives a product signing key; the offline appliance never receives a
+Docker socket or permission to run Gitea Actions.
 
 Every published target carries digest-bound BuildKit provenance and an SBOM.
 The Python runtime also embeds read-only backport evidence, removes
