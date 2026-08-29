@@ -25,12 +25,14 @@ jobs:
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
         run: |
           set -euo pipefail
           test "${EVENT_NAME}" = push
           test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
           [[ "${RELEASE_REF}" =~ ^refs/tags/signer-[A-Za-z0-9._+-]+$ ]]
           [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "${RELEASE_REF_PROTECTED}" = true
           test "${INATOR_RELEASE_DISPOSABLE:-}" = 1
           [[ "${INATOR_RELEASE_INSTANCE_ID:-}" =~ ^[A-Za-z0-9._:-]{8,128}$ ]]
           [[ "${INATOR_RELEASE_BASE_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -41,6 +43,22 @@ jobs:
           test -z "$(docker volume ls -q)"
           test -z "$(docker images -q)"
           test -z "$(docker buildx du 2>/dev/null | awk 'NR > 1 && $0 !~ /0B/ { print }')"
+          driver_status="$(docker info --format '{{json .DriverStatus}}')"
+          python3 - "${driver_status}" <<'PY'
+          import json
+          import sys
+
+          try:
+              status = json.loads(sys.argv[1])
+          except json.JSONDecodeError as exc:
+              raise SystemExit("Docker driver status is invalid JSON") from exc
+          expected = ["driver-type", "io.containerd.snapshotter.v1"]
+          if not isinstance(status, list) or expected not in status:
+              raise SystemExit(
+                  "Docker containerd image store is required to retain attestations"
+              )
+          PY
+          docker buildx version >/dev/null
           release_root="$(mktemp -d "${RUNNER_TEMP:?}/signer-release.XXXXXX")"
           chmod 700 "${release_root}"
           printf 'RELEASE_ROOT=%s\n' "${release_root}" >> "${GITHUB_ENV}"
@@ -306,13 +324,18 @@ jobs:
           sha256sum "${bundle_root}"/* > "${RELEASE_ROOT}/frozen-digests.txt"
           printf 'SIGNER_BUNDLE_ROOT=%s\n' "${bundle_root}" >> "${GITHUB_ENV}"
 
-      - name: Reverify release authority immediately before publication
+      - name: Reverify authority and tag before image publication
         shell: bash
         env:
           GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test "${RELEASE_REF_PROTECTED}" = true
           cd "${SOURCE_ROOT}"
           python3 scripts/verify_signer_release_authority.py \
             --revision "${RELEASE_SHA}" \
@@ -338,6 +361,35 @@ jobs:
           if any(initial.get(field) != final.get(field) for field in stable):
               raise SystemExit("release authority changed before publication")
           PY
+          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
+          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
+            *$'\n'*|*$'\r'*) exit 1 ;;
+          esac
+          audit_ref="refs/runtime-release-audit/image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          askpass="${RELEASE_ROOT}/image-tag-askpass"
+          install -m 700 /dev/null "${askpass}"
+          cleanup_tag_audit() {
+            git update-ref -d "${audit_ref}" >/dev/null 2>&1 || true
+            rm -f -- "${askpass}"
+          }
+          trap cleanup_tag_audit EXIT INT TERM
+          cat > "${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${SOURCE_USER}"
+          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
+          unset SOURCE_USER SOURCE_PASSWORD
+          git fetch --force --no-tags origin "+${RELEASE_REF}:${audit_ref}"
+          test "$(git rev-parse "${audit_ref}^{commit}")" = "${RELEASE_SHA}"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          cleanup_tag_audit
+          trap - EXIT INT TERM
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
       - name: Publish the immutable signer image
@@ -362,7 +414,97 @@ jobs:
               "${SIGNER_TAG}" \
               "${SOURCE_ROOT}/.ci/ci-kit"
           )"
+          [[ "${signer_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
+          attestation_root="$(mktemp -d "${RELEASE_ROOT}/remote-attestations.XXXXXX")"
+          docker_config="${attestation_root}/docker"
+          mkdir -m 700 "${docker_config}"
+          cleanup_attestation_auth() {
+            rm -rf -- "${attestation_root}"
+          }
+          trap cleanup_attestation_auth EXIT INT TERM
+          if ! printf '%s' "${REGISTRY_PASSWORD}" \
+            | DOCKER_CONFIG="${docker_config}" docker login \
+                --username "${REGISTRY_USER}" \
+                --password-stdin \
+                gitea.misaka.ai >/dev/null; then
+            echo "registry login for remote attestation verification failed" >&2
+            exit 1
+          fi
+          DOCKER_CONFIG="${docker_config}" docker buildx imagetools inspect \
+            "${signer_ref}" \
+            --format '{{ json .SBOM.SPDX }}' \
+            > "${attestation_root}/sbom.json"
+          DOCKER_CONFIG="${docker_config}" docker buildx imagetools inspect \
+            "${signer_ref}" \
+            --format '{{ json .Provenance.SLSA }}' \
+            > "${attestation_root}/provenance.json"
+          python3 - \
+            "${attestation_root}/sbom.json" \
+            "${attestation_root}/provenance.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          for kind, path in zip(("SBOM", "provenance"), sys.argv[1:], strict=True):
+              if os.path.islink(path) or not os.path.isfile(path):
+                  raise SystemExit(f"remote {kind} result is not a regular file")
+              if not 1 <= os.path.getsize(path) <= 16 * 1024 * 1024:
+                  raise SystemExit(f"remote {kind} result size is invalid")
+              with open(path, encoding="utf-8") as source:
+                  document = json.load(source)
+              if not isinstance(document, (dict, list)) or not document:
+                  raise SystemExit(f"published image has no remote {kind} attestation")
+          PY
+          cleanup_attestation_auth
+          trap - EXIT INT TERM
           printf 'PUBLISHED_SIGNER_REF=%s\n' "${signer_ref}" >> "${GITHUB_ENV}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Refetch exact protected tag before bundle publication
+        shell: bash
+        env:
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${RELEASE_REF_PROTECTED}" = true
+          cd "${SOURCE_ROOT}"
+          python3 scripts/verify_signer_release_authority.py \
+            --revision "${RELEASE_SHA}" \
+            --output "${RELEASE_ROOT}/authority-bundle.json"
+          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
+          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
+            *$'\n'*|*$'\r'*) exit 1 ;;
+          esac
+          audit_ref="refs/runtime-release-audit/bundle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          askpass="${RELEASE_ROOT}/bundle-tag-askpass"
+          install -m 700 /dev/null "${askpass}"
+          cleanup_tag_audit() {
+            git update-ref -d "${audit_ref}" >/dev/null 2>&1 || true
+            rm -f -- "${askpass}"
+          }
+          trap cleanup_tag_audit EXIT INT TERM
+          cat > "${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${SOURCE_USER}"
+          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
+          unset SOURCE_USER SOURCE_PASSWORD
+          git fetch --force --no-tags origin "+${RELEASE_REF}:${audit_ref}"
+          test "$(git rev-parse "${audit_ref}^{commit}")" = "${RELEASE_SHA}"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          cleanup_tag_audit
+          trap - EXIT INT TERM
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
       - name: Publish and reread the immutable six-file bundle

@@ -47,82 +47,27 @@ jobs:
             scripts/publish_attestation.sh
 
   images:
-    if: ${{ gitea.event_name != 'pull_request' }}
     runs-on: inator-dev
     timeout-minutes: 120
     steps:
-      - name: Check out exact source and ci-kit revision
+      - name: Check out exact source without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ gitea.sha }}
+
+      - name: Bind the clean checkout to the requested revision
         shell: bash
         env:
-          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          REQUESTED_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
-          test -n "${REGISTRY_USER}"
-          test -n "${REGISTRY_PASSWORD}"
-          case "${REGISTRY_USER}${REGISTRY_PASSWORD}" in
-            *$'\n'*|*$'\r'*)
-              echo "Repository credentials contain an unsupported newline" >&2
-              exit 1
-              ;;
-          esac
-          source_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-images.XXXXXX")"
+          [[ "${REQUESTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          source_root="$(pwd -P)"
+          test "$(git rev-parse HEAD)" = "${REQUESTED_SHA}"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
           printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
-          askpass="$(mktemp "${RUNNER_TEMP:?}/runtime-images-askpass.XXXXXX")"
-          cleanup_askpass() {
-            rm -f -- "${askpass}"
-          }
-          trap cleanup_askpass EXIT INT TERM
-          chmod 700 "${askpass}"
-          cat >"${askpass}" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
-            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
-          esac
-          EOF
-          export GIT_ASKPASS="${askpass}"
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_AUTH_USER="${REGISTRY_USER}"
-          export GIT_AUTH_PASSWORD="${REGISTRY_PASSWORD}"
-          unset REGISTRY_USER REGISTRY_PASSWORD
-
-          git init --initial-branch main "${source_root}"
-          git -C "${source_root}" remote add origin \
-            https://gitea.misaka.ai/inator3000/runtime-images.git
-          git -C "${source_root}" fetch --no-tags origin \
-            "+refs/heads/main:refs/remotes/origin/main"
-          if ! git -C "${source_root}" cat-file -e "${GITHUB_SHA}^{commit}"; then
-            git -C "${source_root}" fetch --no-tags origin "${GITHUB_SHA}"
-          fi
-          git -C "${source_root}" checkout --detach "${GITHUB_SHA}"
-
-          ci_kit_revision="$(
-            python3 - "${source_root}/versions.json" <<'PY'
-          import json
-          import re
-          import sys
-
-          with open(sys.argv[1], encoding="utf-8") as source:
-              document = json.load(source)
-          revision = document.get("ciKit", {}).get("revision", "")
-          if not re.fullmatch(r"[0-9a-f]{40}", revision):
-              raise SystemExit("ciKit.revision must be a full commit SHA")
-          print(revision)
-          PY
-          )"
-          test -n "${ci_kit_revision}"
-          mkdir -p "${source_root}/.ci/ci-kit"
-          git -C "${source_root}/.ci/ci-kit" init --initial-branch main
-          git -C "${source_root}/.ci/ci-kit" remote add origin \
-            https://gitea.misaka.ai/inator3000/ci-kit.git
-          git -C "${source_root}/.ci/ci-kit" fetch --no-tags origin \
-            "${ci_kit_revision}"
-          git -C "${source_root}/.ci/ci-kit" checkout --detach \
-            "${ci_kit_revision}"
-          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
-          rm -f -- "${askpass}"
-          trap - EXIT INT TERM
 
       - name: Read and validate the version manifest
         shell: bash
@@ -268,82 +213,118 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
-        shell: bash
-        env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: python-runtime:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.RUNTIME_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
-        run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
-          cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        with:
+          app-name: python-runtime
+          image: python-runtime:sha-${{ gitea.sha }}
+          app-version: ${{ env.RUNTIME_VERSION }}
+          app-revision: ${{ gitea.sha }}
+          repository-directory: ${{ github.workspace }}
+          scanner-image: ${{ env.GRYPE_IMAGE }}
+          vex-file: security/openvex.json
 
       - name: Scan exact builder image
-        shell: bash
-        env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: python-builder:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.BUILDER_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
-        run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
-          cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        with:
+          app-name: python-builder
+          image: python-builder:sha-${{ gitea.sha }}
+          app-version: ${{ env.BUILDER_VERSION }}
+          app-revision: ${{ gitea.sha }}
+          repository-directory: ${{ github.workspace }}
+          scanner-image: ${{ env.GRYPE_IMAGE }}
+          vex-file: security/openvex.json
 
       - name: Scan exact Node runtime image
-        shell: bash
-        env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: node-runtime:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.NODE_RUNTIME_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
-        run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
-          cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        with:
+          app-name: node-runtime
+          image: node-runtime:sha-${{ gitea.sha }}
+          app-version: ${{ env.NODE_RUNTIME_VERSION }}
+          app-revision: ${{ gitea.sha }}
+          repository-directory: ${{ github.workspace }}
+          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node builder image
-        shell: bash
-        env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: node-builder:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.NODE_BUILDER_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
-        run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
-          cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        with:
+          app-name: node-builder
+          image: node-builder:sha-${{ gitea.sha }}
+          app-version: ${{ env.NODE_BUILDER_VERSION }}
+          app-revision: ${{ gitea.sha }}
+          repository-directory: ${{ github.workspace }}
+          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Python + Node runtime image
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@__CI_KIT_REVISION__
+        with:
+          app-name: python-node-runtime
+          image: python-node-runtime:sha-${{ gitea.sha }}
+          app-version: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
+          app-revision: ${{ gitea.sha }}
+          repository-directory: ${{ github.workspace }}
+          scanner-image: ${{ env.GRYPE_IMAGE }}
+          vex-file: security/openvex.json
+
+      - name: Fetch exact ci-kit for tag publication
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
         shell: bash
         env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: python-node-runtime:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
+          set -euo pipefail
           cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
+          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
+          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
+            *$'\n'*|*$'\r'*)
+              echo "Repository credentials contain an unsupported newline" >&2
+              exit 1
+              ;;
+          esac
+          ci_kit_revision="$(
+            python3 - versions.json <<'PY'
+          import json
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              revision = json.load(source).get("ciKit", {}).get("revision", "")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision):
+              raise SystemExit("ciKit.revision must be a full commit SHA")
+          print(revision)
+          PY
+          )"
+          ci_kit_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-ci-kit.XXXXXX")"
+          askpass="$(mktemp "${RUNNER_TEMP:?}/runtime-ci-kit-askpass.XXXXXX")"
+          cleanup_failed_fetch() {
+            rm -f -- "${askpass}"
+            rm -rf -- "${ci_kit_root}"
+          }
+          trap cleanup_failed_fetch EXIT INT TERM
+          chmod 700 "${askpass}"
+          cat > "${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${SOURCE_USER}"
+          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
+          unset SOURCE_USER SOURCE_PASSWORD
+          git -C "${ci_kit_root}" init --initial-branch main
+          git -C "${ci_kit_root}" remote add origin \
+            https://gitea.misaka.ai/inator3000/ci-kit.git
+          git -C "${ci_kit_root}" fetch --no-tags origin "${ci_kit_revision}"
+          git -C "${ci_kit_root}" checkout --detach "${ci_kit_revision}"
+          test "$(git -C "${ci_kit_root}" rev-parse HEAD)" = "${ci_kit_revision}"
+          test -z "$(git -C "${ci_kit_root}" status --porcelain=v1 --untracked-files=all)"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          rm -f -- "${askpass}"
+          trap - EXIT INT TERM
+          printf 'CI_KIT_PUBLISH_ROOT=%s\n' "${ci_kit_root}" >> "${GITHUB_ENV}"
 
       - name: Publish immutable Python digest-addressed images
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
@@ -360,27 +341,27 @@ jobs:
             "python-runtime:sha-${GITHUB_SHA}" \
             "gitea.misaka.ai/inator3000/python-runtime" \
             "${RUNTIME_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
+            "${CI_KIT_PUBLISH_ROOT}" \
             preflight >/dev/null
           scripts/publish_image.sh \
             "python-builder:sha-${GITHUB_SHA}" \
             "gitea.misaka.ai/inator3000/python-builder" \
             "${BUILDER_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
+            "${CI_KIT_PUBLISH_ROOT}" \
             preflight >/dev/null
           runtime_ref="$(
             scripts/publish_image.sh \
               "python-runtime:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/python-runtime" \
               "${RUNTIME_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           builder_ref="$(
             scripts/publish_image.sh \
               "python-builder:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/python-builder" \
               "${BUILDER_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           attestation_ref="$(
             scripts/publish_attestation.sh \
@@ -389,7 +370,7 @@ jobs:
               "${SOURCE_ROOT}/security/openvex.json" \
               "${SOURCE_ROOT}/security/cosign.pub" \
               "${COSIGN_IMAGE}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           {
             echo "## Immutable Python base images"
@@ -414,40 +395,40 @@ jobs:
             "node-runtime:sha-${GITHUB_SHA}" \
             "gitea.misaka.ai/inator3000/node-runtime" \
             "${NODE_RUNTIME_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
+            "${CI_KIT_PUBLISH_ROOT}" \
             preflight >/dev/null
           scripts/publish_image.sh \
             "node-builder:sha-${GITHUB_SHA}" \
             "gitea.misaka.ai/inator3000/node-builder" \
             "${NODE_BUILDER_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
+            "${CI_KIT_PUBLISH_ROOT}" \
             preflight >/dev/null
           scripts/publish_image.sh \
             "python-node-runtime:sha-${GITHUB_SHA}" \
             "gitea.misaka.ai/inator3000/python-node-runtime" \
             "${PYTHON_NODE_RUNTIME_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
+            "${CI_KIT_PUBLISH_ROOT}" \
             preflight >/dev/null
           node_runtime_ref="$(
             scripts/publish_image.sh \
               "node-runtime:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/node-runtime" \
               "${NODE_RUNTIME_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           node_builder_ref="$(
             scripts/publish_image.sh \
               "node-builder:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/node-builder" \
               "${NODE_BUILDER_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           python_node_runtime_ref="$(
             scripts/publish_image.sh \
               "python-node-runtime:sha-${GITHUB_SHA}" \
               "gitea.misaka.ai/inator3000/python-node-runtime" \
               "${PYTHON_NODE_RUNTIME_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
+              "${CI_KIT_PUBLISH_ROOT}"
           )"
           {
             echo "## Immutable Node base images"
@@ -470,13 +451,13 @@ jobs:
             "node-builder:sha-${GITHUB_SHA}" \
             "python-node-runtime:sha-${GITHUB_SHA}" \
             >/dev/null 2>&1 || true
-          if [ -n "${SOURCE_ROOT:-}" ]; then
-            case "${SOURCE_ROOT}" in
-              "${RUNNER_TEMP:?}"/runtime-images.*)
-                rm -rf -- "${SOURCE_ROOT}"
+          if [ -n "${CI_KIT_PUBLISH_ROOT:-}" ]; then
+            case "${CI_KIT_PUBLISH_ROOT}" in
+              "${RUNNER_TEMP:?}"/runtime-ci-kit.*)
+                rm -rf -- "${CI_KIT_PUBLISH_ROOT}"
                 ;;
               *)
-                echo "Refusing to remove an unexpected source path" >&2
+                echo "Refusing to remove an unexpected ci-kit path" >&2
                 exit 1
                 ;;
             esac
@@ -491,11 +472,6 @@ jobs:
         env:
           IMAGES_RESULT: ${{ needs.images.result }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
-          EVENT_NAME: ${{ gitea.event_name }}
         run: |
           test "${VALIDATE_RESULT}" = success
-          if [ "${EVENT_NAME}" = pull_request ]; then
-            test "${IMAGES_RESULT}" = skipped
-          else
-            test "${IMAGES_RESULT}" = success
-          fi
+          test "${IMAGES_RESULT}" = success
