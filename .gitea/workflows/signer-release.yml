@@ -101,7 +101,7 @@ jobs:
             *$'\n'*|*$'\r'*) exit 1 ;;
           esac
           source_root="${RELEASE_ROOT}/source"
-          ci_kit_root="${source_root}/.ci/ci-kit"
+          ci_kit_root="${RELEASE_ROOT}/ci-kit"
           git_home="${RELEASE_ROOT}/git-home"
           askpass="${RELEASE_ROOT}/source-askpass"
           mkdir -m 700 "${source_root}" "${ci_kit_root}" "${git_home}"
@@ -165,7 +165,11 @@ jobs:
           test -z "$(git_safe -C "${ci_kit_root}" status --porcelain=v1 --untracked-files=all)"
           rm -f -- "${askpass}"
           unset SOURCE_USER SOURCE_PASSWORD
-          printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
+          {
+            printf 'SOURCE_ROOT=%s\n' "${source_root}"
+            printf 'CI_KIT_PUBLISH_ROOT=%s\n' "${ci_kit_root}"
+            printf 'SOURCE_ASSERT_GIT_HOME=%s\n' "${git_home}"
+          } >> "${GITHUB_ENV}"
 
       - name: Verify live branch and tag authority for the exact release
         shell: bash
@@ -211,6 +215,7 @@ jobs:
           bash -n \
             scripts/run_signer_bundle_tool.sh \
             scripts/scan_signer_bundle.sh \
+            scripts/assert_clean_release_source.sh \
             scripts/hermetic_git.sh \
             scripts/refetch_release_tag.sh \
             scripts/publish_image.sh
@@ -228,6 +233,64 @@ jobs:
           python3 scripts/prepare_signer_wheels.py --output "${wheels}"
           printf 'SIGNER_WHEELS=%s\n' "${wheels}" >> "${GITHUB_ENV}"
 
+      - name: Reverify authority and publish recoverable release evidence
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          GITEA_PACKAGE_USER: ${{ secrets.SIGNER_BUNDLE_WRITE_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.SIGNER_BUNDLE_WRITE_TOKEN }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = push
+          test "${RELEASE_REF_PROTECTED}" = true
+          cd "${SOURCE_ROOT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
+          test "${actual_tag}" = "$(python3 scripts/manifest.py signer-release-tag)"
+          python3 scripts/verify_signer_release_authority.py \
+            --revision "${RELEASE_SHA}" \
+            --output "${RELEASE_ROOT}/branch-authority-build.json"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-build.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
+          release_version="${RELEASE_REF#refs/tags/}"
+          [[ "${release_version}" =~ ^signer-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$ ]]
+          evidence="${RELEASE_ROOT}/release-evidence.json"
+          evidence_digest="$(python3 scripts/release_evidence.py \
+            --runner "${RELEASE_ROOT}/runner-evidence.txt" \
+            --authority "${RELEASE_ROOT}/branch-authority-build.json" \
+            --authority "${RELEASE_ROOT}/tag-authority-build.json" \
+            --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --output "${evidence}")"
+          evidence_version="${release_version}.evidence-${evidence_digest#sha256:}"
+          remote_digest="$(python3 scripts/publish_signer_bundle.py \
+            --release-evidence --version "${evidence_version}" "${evidence}" \
+            | awk '$2 == "release-evidence.json" { print "sha256:" $1 }')"
+          test "${remote_digest}" = "${evidence_digest}"
+          evidence_uri="https://gitea.misaka.ai/api/packages/inator3000/generic/release-evidence/${evidence_version}/release-evidence.json"
+          {
+            printf 'RELEASE_AUTHORITY_EVIDENCE_SHA256=%s\n' "${evidence_digest}"
+            printf 'RELEASE_AUTHORITY_EVIDENCE_URI=%s\n' "${evidence_uri}"
+            printf 'SIGNER_BUNDLE_PACKAGE_VERSION=%s.evidence-%s\n' \
+              "${SIGNER_VERSION}" "${evidence_digest#sha256:}"
+          } >> "${GITHUB_ENV}"
+
       - name: Build the hermetic signer image twice without shared build cache
         shell: bash
         env:
@@ -235,6 +298,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           build_signer() {
             local image="${1:?image tag is required}"
             docker build \
@@ -247,6 +312,8 @@ jobs:
               --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
               --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
               --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+              --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+              --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}" \
               --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
               --build-arg "UV_VERSION=${UV_VERSION}" \
               --build-arg "UV_SHA256=${UV_SHA256}" \
@@ -285,6 +352,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           bundle_root="${RELEASE_ROOT}/bundle"
           mkdir -m 700 "${bundle_root}"
           first="signer-a-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -350,7 +419,9 @@ jobs:
             --metadata /bundle/inator-signer-rootfs.release.json \
             --provenance /bundle/inator-signer-rootfs.intoto.json \
             --checksums /bundle/SHA256SUMS \
-            --versions /source/versions.json
+            --versions /source/versions.json \
+            --release-evidence-sha256 "${RELEASE_AUTHORITY_EVIDENCE_SHA256#sha256:}" \
+            --release-evidence-uri "${RELEASE_AUTHORITY_EVIDENCE_URI}"
           scripts/run_signer_bundle_tool.sh \
             "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${bundle_root}" \
             verify --artifact /bundle/inator-signer-rootfs.tar.gz >/dev/null
@@ -385,17 +456,21 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
           material="${PYTHON_IMAGE##*@}"
           scripts/publish_image.sh \
             "gitea.misaka.ai/inator3000/signer-runtime:${SIGNER_TAG}" \
             gitea.misaka.ai/inator3000/signer-runtime \
-            "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" preflight \
+            "${SIGNER_TAG}" "${CI_KIT_PUBLISH_ROOT}" preflight \
             "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
             signer-runtime SIGNER_VERSION "${material}" \
-            "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}" >/dev/null
           python3 scripts/publish_signer_bundle.py \
-            --preflight --version "${SIGNER_VERSION}" \
+            --preflight --version "${SIGNER_BUNDLE_PACKAGE_VERSION}" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.spdx.json" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.grype.json" \
@@ -447,16 +522,20 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
           material="${PYTHON_IMAGE##*@}"
           staged_ref="$(
             scripts/publish_image.sh \
               "gitea.misaka.ai/inator3000/signer-runtime:${SIGNER_TAG}" \
               gitea.misaka.ai/inator3000/signer-runtime \
-              "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" stage \
+              "${SIGNER_TAG}" "${CI_KIT_PUBLISH_ROOT}" stage \
               "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
               signer-runtime SIGNER_VERSION "${material}" \
-              "${RELEASE_RUNNER_EVIDENCE_SHA256}"
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_URI}"
           )"
           [[ "${staged_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
           printf 'STAGED_SIGNER_REF=%s\n' "${staged_ref}" >> "${GITHUB_ENV}"
@@ -504,17 +583,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
           material="${PYTHON_IMAGE##*@}"
           signer_ref="$(
             scripts/publish_image.sh "${STAGED_SIGNER_REF}" \
               gitea.misaka.ai/inator3000/signer-runtime \
-              "${SIGNER_TAG}" "${SOURCE_ROOT}/.ci/ci-kit" promote \
+              "${SIGNER_TAG}" "${CI_KIT_PUBLISH_ROOT}" promote \
               "${RELEASE_SHA}" "${SIGNER_VERSION}" signer-runtime \
               signer-runtime SIGNER_VERSION "${material}" \
-              "${RELEASE_RUNNER_EVIDENCE_SHA256}"
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_URI}"
           )"
-          [[ "${signer_ref}" =~ ^gitea\.misaka\.ai/inator3000/signer-runtime@sha256:[0-9a-f]{64}$ ]]
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/signer-runtime \
+            "${signer_ref}" >/dev/null
           printf 'PUBLISHED_SIGNER_REF=%s\n' "${signer_ref}" >> "${GITHUB_ENV}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
 
@@ -556,12 +641,15 @@ jobs:
         env:
           GITEA_PACKAGE_USER: ${{ secrets.SIGNER_BUNDLE_WRITE_USER }}
           GITEA_PACKAGE_PASSWORD: ${{ secrets.SIGNER_BUNDLE_WRITE_TOKEN }}
+          RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
           python3 scripts/publish_signer_bundle.py \
-            --version "${SIGNER_VERSION}" \
+            --version "${SIGNER_BUNDLE_PACKAGE_VERSION}" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.spdx.json" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.grype.json" \
@@ -590,11 +678,15 @@ jobs:
             echo
             echo "\`SIGNER_BUNDLE_VERSION=${SIGNER_VERSION}\`"
             echo
+            echo "\`SIGNER_BUNDLE_PACKAGE_VERSION=${SIGNER_BUNDLE_PACKAGE_VERSION}\`"
+            echo
             echo "\`SIGNER_BUNDLE_SHA256=${bundle_sha}\`"
             echo
             echo "\`SIGNER_EVIDENCE_SHA256=${evidence_sha}\`"
             echo
             echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
+            echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
             echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
             echo

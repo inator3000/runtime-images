@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import runpy
 import unittest
 from pathlib import Path
 
 from scripts.manifest import load, values
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,15 +82,11 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
         self.assertEqual(
             resolved["COSIGN_PUBLIC_KEY_SHA256"],
-            hashlib.sha256(
-                (ROOT / "security/cosign.pub").read_bytes()
-            ).hexdigest(),
+            hashlib.sha256((ROOT / "security/cosign.pub").read_bytes()).hexdigest(),
         )
 
     def test_node_evidence_matches_the_manifest(self) -> None:
-        evidence = json.loads(
-            (ROOT / "security/node-evidence.json").read_text()
-        )
+        evidence = json.loads((ROOT / "security/node-evidence.json").read_text())
         manifest = json.loads((ROOT / "versions.json").read_text())
         self.assertEqual(evidence["schemaVersion"], 2)
         self.assertEqual(evidence["node"]["version"], manifest["node"]["version"])
@@ -103,10 +98,13 @@ class RuntimeImageContractTests(unittest.TestCase):
             evidence["node"]["embeddedOpenSslVersion"],
             manifest["node"]["opensslVersion"],
         )
-        self.assertEqual(evidence["node"]["caBundle"], {
-            "sourceImage": manifest["python"]["image"],
-            "sha256": manifest["node"]["caBundleSha256"],
-        })
+        self.assertEqual(
+            evidence["node"]["caBundle"],
+            {
+                "sourceImage": manifest["python"]["image"],
+                "sha256": manifest["node"]["caBundleSha256"],
+            },
+        )
         self.assertEqual(
             evidence["npm"]["upstreamVersion"],
             manifest["node"]["upstreamNpmVersion"],
@@ -173,10 +171,13 @@ class RuntimeImageContractTests(unittest.TestCase):
                 evidence_by_cve[cve]["patchedSha256"],
                 tar_patch["PATCHED_SHA256"],
             )
-        self.assertEqual(evidence["python"], {
-            "version": manifest["python"]["version"],
-            "upstreamImage": manifest["python"]["image"],
-        })
+        self.assertEqual(
+            evidence["python"],
+            {
+                "version": manifest["python"]["version"],
+                "upstreamImage": manifest["python"]["image"],
+            },
+        )
         self.assertEqual(evidence["uv"]["version"], manifest["uv"]["version"])
         self.assertEqual(
             evidence["uv"]["artifactSha256"],
@@ -190,25 +191,18 @@ class RuntimeImageContractTests(unittest.TestCase):
             )
 
     def test_existing_release_attestation_target_is_exact(self) -> None:
-        target = json.loads(
-            (ROOT / "security/attestation-target.json").read_text()
-        )
+        target = json.loads((ROOT / "security/attestation-target.json").read_text())
         self.assertEqual(
             target["image"],
             "gitea.misaka.ai/inator3000/python-runtime@"
             "sha256:3fd3cda777f8a69eb117b10216bdea80"
             "c821fcf53a57b9d718cd81d841ed2fb3",
         )
-        self.assertEqual(
-            target["tag"],
-            "gitea.misaka.ai/inator3000/python-runtime:3.14.6-r1",
-        )
+        self.assertNotIn("tag", target)
         self.assertEqual(target["predicate"], "security/openvex.json")
         self.assertEqual(
             target["predicateSha256"],
-            hashlib.sha256(
-                (ROOT / target["predicate"]).read_bytes()
-            ).hexdigest(),
+            hashlib.sha256((ROOT / target["predicate"]).read_bytes()).hexdigest(),
         )
 
 

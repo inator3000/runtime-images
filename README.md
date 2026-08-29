@@ -20,14 +20,13 @@ Both Python targets also install and verify the exact Debian security build of
 `versions.json`. The shared stage upgrades all three packages atomically, so
 the runtime and builder retain identical OpenSSL userspace.
 
-`versions.json` is the single release manifest. A release is published only from
-the matching immutable tag: `python-<python-version>-r<revision>` for Python or
+`versions.json` is the single release manifest. A release is authorized only by
+the matching protected Git tag: `python-<python-version>-r<revision>` for Python or
 `node-<node-version>-r<revision>` for Node. Consumers must authenticate to the
-private registry and pin the registry digest, never a tag alone. Publication is
-serialized and never intentionally overwrites a final tag. A retry accepts an
-existing tag only after raw OCI verification proves the same runnable manifest,
-release identity, pinned bases, SBOM and SLSA v1 provenance; the surrounding
-attestation index may differ between otherwise identical BuildKit invocations.
+private registry and accept only `repository@sha256:<digest>`. OCI tags are
+discovery metadata, never release authority. A retry publishes and verifies its
+own content-addressed image and evidence; it never substitutes the digest found
+through an existing discovery tag.
 
 ## CI and release boundary
 
@@ -42,9 +41,13 @@ publication workflow.
 containerd image store. Its controller supplies and independently validates the
 `INATOR_RELEASE_*` lifecycle evidence, revokes the ephemeral runner registration,
 and destroys the VM and disk after success, failure, cancellation or timeout.
-The runner evidence digest is bound into each published image's BuildKit
-provenance. This repository currently has no `inator-release` runner, so all
-release tags remain deliberately dormant until that controller is provisioned.
+The runner evidence and fresh live-authority receipts are canonicalized into a
+recoverable `release-evidence` generic-package artifact. Its exact URI and
+digest, together with the runner-evidence digest, are bound into each image's BuildKit
+provenance. The standalone signer provenance binds the same artifact as a
+resolved material. This repository currently has no `inator-release` runner,
+so all release tags remain deliberately dormant until that controller is
+provisioned.
 
 Every publication boundary requires a push event, `gitea.ref_protected`, a live
 tag that still resolves to the event commit, a hermetic exact-tag refetch, and a
@@ -54,13 +57,16 @@ live tag-protection inventory identical to
 Gitea audit token therefore needs repository-admin access to read tag protection.
 
 Images first publish under a random same-repository staging tag. The workflow
-then traverses the raw OCI index, runnable manifest, configuration, attestation
-manifest and in-toto statement blobs; it requires the exact linux/amd64 subject,
-SPDX predicate, SLSA v1 BuildKit type, build arguments, pinned base digests and
-runner-evidence binding before copying the verified index bytes to the final
-name. Operators must also configure registry-side immutability for final release
-tags: the client refuses known overwrites, but only the registry can close a
-concurrent create race atomically.
+then traverses the raw OCI index, runnable manifest, configuration, runnable
+layer media types, attestation manifest and its configuration, plus every
+in-toto statement blob; it requires the exact linux/amd64 subject, SPDX
+predicate, SLSA v1 BuildKit type, build arguments, pinned base digests and both
+release-evidence bindings before optionally creating its discovery name. A
+fresh discovery-name create must reread as the exact staged index digest. An
+existing discovery name is never resolved as a promotion result: the workflow
+keeps the independently verified staged digest as the sole released identity.
+Registry tag immutability is useful defense in depth, but it is not part of the
+trust contract and cannot block digest-only publication or installation.
 
 The base OpenVEX and source-hash evidence describe CPython remediation. Final
 application images are still scanned independently by `ci-kit`; application
@@ -86,8 +92,8 @@ Grype image scans that SPDX document using the exact downloaded database
 archive declared by `versions.json`. The job also proves that the same database
 detects a known fixable Critical fixture before accepting an empty result for
 the release. Publication produces only the immutable
-`signer-runtime:<version>@sha256:<digest>` identity selected by the matching
-`signer-*` release tag.
+`gitea.misaka.ai/inator3000/signer-runtime@sha256:<digest>` identity authorized
+by the matching `signer-*` release tag.
 
 The active digest is promoted separately through `ci-kit`; consumers never use
 a mutable `latest` tag. Product names, channels, platforms, protocol versions,
@@ -113,6 +119,18 @@ files through pinned read-only descriptors before its first remote request and
 rereads every uploaded byte. `ci-kit` requires independently reviewed SHA-256
 values for both the rootfs and `SHA256SUMS`, then verifies the complete evidence
 set again before a root-owned atomic install.
+
+The separate
+`release-evidence/<release-tag>.evidence-<sha256>/release-evidence.json` package
+retains the exact runner record and canonical live branch/tag authority
+receipts without expanding the six-file appliance contract. Both publication
+workflows reassert a clean exact source revision immediately before every build
+and publication boundary.
+
+The six-file signer package uses the content-addressed package version
+`<signer-version>.evidence-<release-evidence-sha256>`. A failed attempt can
+therefore be retried without pairing a previous image or partial package with a
+new runner/authority record.
 
 `signer-*` tags run only on a dedicated `inator-release` label. That label is
 reserved for a newly booted one-shot VM with a fresh Docker state, no production
@@ -147,12 +165,12 @@ build and post-build verifier reject any stale copy of those packages anywhere
 in npm's bundled dependency tree. Runtime and hybrid targets still remove or
 omit every package manager and do not fetch these builder-only artifacts.
 
-The first Node release publishes these immutable tags; the release summary
-provides the digest that must be appended to each consumer reference:
+The first Node release may publish discovery tags, but the release summary
+provides the only references consumers are permitted to use:
 
-- `gitea.misaka.ai/inator3000/node-builder:22.23.2-npm12.0.2-r1@sha256:<digest>`
-- `gitea.misaka.ai/inator3000/node-runtime:22.23.2-r1@sha256:<digest>`
-- `gitea.misaka.ai/inator3000/python-node-runtime:python3.14.6-r2-node22.23.2-r1@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-builder@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/node-runtime@sha256:<digest>`
+- `gitea.misaka.ai/inator3000/python-node-runtime@sha256:<digest>`
 
 All ten frontend build stages consume `node-builder`. Steaminator additionally
 uses `node-builder` to lock its helper dependencies and

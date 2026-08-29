@@ -3,7 +3,7 @@ set -euo pipefail
 
 source_image="${1:?source image or staged digest is required}"
 repository="${2:?registry repository is required}"
-tag="${3:?immutable tag is required}"
+tag="${3:?discovery tag is required}"
 ci_kit_root="${4:?ci-kit root is required}"
 mode="${5:-publish}"
 expected_revision="${6:?expected source revision is required}"
@@ -13,6 +13,8 @@ expected_target="${9:?expected Docker target is required}"
 expected_version_arg="${10:?expected version build argument is required}"
 expected_material_digests="${11:?expected base material digests are required}"
 expected_runner_evidence_digest="${12:?expected runner evidence digest is required}"
+expected_release_evidence_digest="${13:?expected release authority evidence digest is required}"
+expected_release_evidence_uri="${14:?expected release authority evidence URI is required}"
 
 case "${repository}" in
   *[!a-z0-9./_-]*|*..*|*//*|*/|'')
@@ -57,6 +59,14 @@ done
   echo "expected runner evidence digest is invalid" >&2
   exit 1
 }
+[[ "${expected_release_evidence_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+  echo "expected release authority evidence digest is invalid" >&2
+  exit 1
+}
+[[ "${expected_release_evidence_uri}" =~ ^https://gitea\.misaka\.ai/api/packages/inator3000/generic/release-evidence/[A-Za-z0-9][A-Za-z0-9._+-]{0,255}/release-evidence\.json$ ]] || {
+  echo "expected release authority evidence URI is invalid" >&2
+  exit 1
+}
 case "${REGISTRY_USER:-}${REGISTRY_PASSWORD:-}" in
   *$'\n'*|*$'\r'*)
     echo "registry credentials contain an unsupported newline" >&2
@@ -73,6 +83,10 @@ esac
 }
 [ -f "$(dirname "$0")/verify_remote_image_evidence.py" ] || {
   echo "remote image evidence verifier is unavailable" >&2
+  exit 1
+}
+[ -f "$(dirname "$0")/verify_release_reference.py" ] || {
+  echo "exact release reference verifier is unavailable" >&2
   exit 1
 }
 case "${mode}" in
@@ -215,8 +229,10 @@ verify_remote() {
   local runnable_digest
   local attestation_digest
   local config_digest
+  local attestation_config_digest
   local -a material_arguments=()
   local -a runner_evidence_arguments=()
+  local -a release_evidence_arguments=()
   [[ "${root_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
     echo "remote evidence reference digest is invalid" >&2
     exit 1
@@ -299,6 +315,24 @@ print(digest)
 PY
   )"
   registry_blob_get "${config_digest}" "${evidence_root}/config.json"
+  attestation_config_digest="$(
+    python3 - "${evidence_root}/attestation.body" <<'PY'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    manifest = json.load(source)
+config = manifest.get("config") if isinstance(manifest, dict) else None
+digest = config.get("digest") if isinstance(config, dict) else None
+if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    raise SystemExit("remote attestation config digest is invalid")
+print(digest)
+PY
+  )"
+  registry_blob_get \
+    "${attestation_config_digest}" \
+    "${evidence_root}/attestation-config.json"
   mkdir -m 700 "${evidence_root}/statements"
   while IFS= read -r statement_digest; do
     registry_blob_get \
@@ -330,8 +364,11 @@ PY
       runner_evidence_arguments=(
         --runner-evidence-digest "${expected_runner_evidence_digest}"
       )
+      release_evidence_arguments=(
+        --release-evidence-digest "${expected_release_evidence_digest}"
+        --release-evidence-uri "${expected_release_evidence_uri}"
+      )
       ;;
-    existing) ;;
     *) echo "remote evidence mode is invalid" >&2; exit 1 ;;
   esac
   python3 "$(dirname "$0")/verify_remote_image_evidence.py" \
@@ -339,6 +376,7 @@ PY
     --runnable "${evidence_root}/runnable.body" \
     --config "${evidence_root}/config.json" \
     --attestation "${evidence_root}/attestation.body" \
+    --attestation-config "${evidence_root}/attestation-config.json" \
     --statements "${evidence_root}/statements" \
     --reference "${reference}" \
     --repository "${repository}" \
@@ -350,33 +388,9 @@ PY
     --version-arg "${expected_version_arg}" \
     "${material_arguments[@]}" \
     "${runner_evidence_arguments[@]}" \
+    "${release_evidence_arguments[@]}" \
     --output "${output}"
   rm -rf -- "${evidence_root}"
-}
-
-compare_runnable_identity() {
-  python3 - "${1:?candidate receipt is required}" "${2:?final receipt is required}" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as source:
-    candidate = json.load(source)
-with open(sys.argv[2], encoding="utf-8") as source:
-    final = json.load(source)
-stable = (
-    "architecture",
-    "kind",
-    "os",
-    "repository",
-    "revision",
-    "runnableManifestDigest",
-    "schema",
-    "target",
-    "version",
-)
-if any(candidate.get(field) != final.get(field) for field in stable):
-    raise SystemExit("existing immutable tag does not match the staged runnable image")
-PY
 }
 
 if ! printf '%s' "${REGISTRY_PASSWORD}" \
@@ -393,10 +407,7 @@ if [ "${mode}" = preflight ]; then
   case "$(< "${temporary_directory}/final.status")" in
     404) exit 0 ;;
     200)
-      final_digest="$(manifest_digest "${temporary_directory}/final")"
-      verify_remote \
-        "${repository}@${final_digest}" \
-        "${temporary_directory}/final-receipt.json" existing
+      manifest_digest "${temporary_directory}/final" >/dev/null
       exit 0
       ;;
     *)
@@ -451,7 +462,8 @@ PY
   }
   stage_ref="${repository}@${stage_digest}"
   verify_remote "${stage_ref}" "${temporary_directory}/stage-receipt.json"
-  printf '%s\n' "${stage_ref}"
+  python3 "$(dirname "$0")/verify_release_reference.py" \
+    --repository "${repository}" "${stage_ref}"
   exit 0
 fi
 
@@ -460,12 +472,14 @@ if [ "${mode}" = publish ]; then
     "$0" "${source_image}" "${repository}" "${tag}" "${ci_kit_root}" \
       stage "${expected_revision}" "${expected_version}" "${expected_kind}" \
       "${expected_target}" "${expected_version_arg}" \
-      "${expected_material_digests}" "${expected_runner_evidence_digest}"
+      "${expected_material_digests}" "${expected_runner_evidence_digest}" \
+      "${expected_release_evidence_digest}" "${expected_release_evidence_uri}"
   )"
   "$0" "${stage_ref}" "${repository}" "${tag}" "${ci_kit_root}" \
     promote "${expected_revision}" "${expected_version}" "${expected_kind}" \
     "${expected_target}" "${expected_version_arg}" \
-    "${expected_material_digests}" "${expected_runner_evidence_digest}"
+    "${expected_material_digests}" "${expected_runner_evidence_digest}" \
+    "${expected_release_evidence_digest}" "${expected_release_evidence_uri}"
   exit 0
 fi
 
@@ -500,7 +514,7 @@ case "$(< "${temporary_directory}/final.status")" in
       "${temporary_directory}/stage.body" \
       "${temporary_directory}/put"
     [ "$(< "${temporary_directory}/put.status")" = 201 ] || {
-      echo "immutable release manifest PUT failed with HTTP $(< "${temporary_directory}/put.status")" >&2
+      echo "discovery manifest PUT failed with HTTP $(< "${temporary_directory}/put.status")" >&2
       exit 1
     }
     put_digest="$(
@@ -508,27 +522,31 @@ case "$(< "${temporary_directory}/final.status")" in
         --headers "${temporary_directory}/put.headers"
     )"
     [ "${put_digest}" = "${stage_digest}" ] || {
-      echo "immutable release manifest PUT changed the digest" >&2
+      echo "discovery manifest PUT changed the digest" >&2
+      exit 1
+    }
+    registry_get "${tag}" "${temporary_directory}/published"
+    [ "$(< "${temporary_directory}/published.status")" = 200 ] || {
+      echo "fresh discovery image is unavailable" >&2
+      exit 1
+    }
+    published_digest="$(manifest_digest "${temporary_directory}/published")"
+    [ "${published_digest}" = "${stage_digest}" ] || {
+      echo "fresh discovery tag does not resolve to the exact staged digest" >&2
       exit 1
     }
     ;;
-  200) ;;
+  200)
+    # Existing tags are discovery metadata only. Validate the registry response,
+    # but never select its digest as the released identity for this attempt.
+    manifest_digest "${temporary_directory}/final" >/dev/null
+    ;;
   *)
     echo "registry manifest promotion failed closed with HTTP $(< "${temporary_directory}/final.status")" >&2
     exit 1
     ;;
 esac
 
-registry_get "${tag}" "${temporary_directory}/published"
-[ "$(< "${temporary_directory}/published.status")" = 200 ] || {
-  echo "published image is unavailable" >&2
-  exit 1
-}
-published_digest="$(manifest_digest "${temporary_directory}/published")"
-published_ref="${repository}@${published_digest}"
-verify_remote \
-  "${published_ref}" "${temporary_directory}/published-receipt.json" existing
-compare_runnable_identity \
-  "${temporary_directory}/stage-receipt.json" \
-  "${temporary_directory}/published-receipt.json"
-printf '%s\n' "${published_ref}"
+published_ref="${repository}@${stage_digest}"
+python3 "$(dirname "$0")/verify_release_reference.py" \
+  --repository "${repository}" "${published_ref}"

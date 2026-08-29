@@ -16,7 +16,17 @@ REPOSITORY = re.compile(r"^[a-z0-9.-]+/[a-z0-9._/-]+$")
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 OCI_CONFIG = "application/vnd.oci.image.config.v1+json"
+OCI_EMPTY = "application/vnd.oci.empty.v1+json"
+RUNNABLE_LAYER_MEDIA_TYPES = frozenset(
+    {
+        "application/vnd.oci.image.layer.v1.tar",
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        "application/vnd.oci.image.layer.v1.tar+zstd",
+        "application/vnd.docker.image.rootfs.diff.tar.gzip",
+    }
+)
 IN_TOTO = "application/vnd.in-toto+json"
+ATTESTATION_ARTIFACT_TYPE = "application/vnd.docker.attestation.manifest.v1+json"
 IN_TOTO_STATEMENT = "https://in-toto.io/Statement/v1"
 SPDX_PREDICATE = "https://spdx.dev/Document"
 SLSA_V1_PREDICATE = "https://slsa.dev/provenance/v1"
@@ -180,9 +190,55 @@ def runnable_config_descriptor(document: Any) -> dict[str, Any]:
         raise EvidenceError("runnable image layers are missing")
     for layer in layers:
         descriptor = require_mapping(layer, "runnable layer descriptor")
+        if descriptor.get("mediaType") not in RUNNABLE_LAYER_MEDIA_TYPES:
+            raise EvidenceError("runnable layer media type is not trusted")
         require_digest(descriptor.get("digest"), "runnable layer digest")
         require_size(descriptor.get("size"), "runnable layer size")
     return config
+
+
+def attestation_config_descriptor(
+    document: Any, *, runnable_descriptor: dict[str, Any]
+) -> dict[str, Any]:
+    manifest = require_mapping(document, "OCI attestation manifest")
+    if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") != OCI_MANIFEST:
+        raise EvidenceError("attestation manifest media type is invalid")
+    config = require_mapping(manifest.get("config"), "attestation config descriptor")
+    if config.get("mediaType") not in {OCI_EMPTY, OCI_CONFIG}:
+        raise EvidenceError("attestation config media type is invalid")
+    require_digest(config.get("digest"), "attestation config digest")
+    require_size(config.get("size"), "attestation config size")
+    if config["mediaType"] == OCI_EMPTY:
+        subject = require_mapping(manifest.get("subject"), "attestation subject")
+        if manifest.get("artifactType") != ATTESTATION_ARTIFACT_TYPE or any(
+            subject.get(field) != runnable_descriptor[field]
+            for field in ("digest", "mediaType", "size")
+        ):
+            raise EvidenceError(
+                "OCI artifact attestation is not bound to the runnable manifest"
+            )
+    return config
+
+
+def verify_attestation_config(
+    document: Any, *, media_type: str, statement_digests: list[str]
+) -> None:
+    config = require_mapping(document, "remote attestation configuration")
+    if media_type == OCI_EMPTY:
+        if config:
+            raise EvidenceError("OCI empty attestation configuration is not empty")
+        return
+    if media_type != OCI_CONFIG:
+        raise EvidenceError("attestation config media type is invalid")
+    rootfs = require_mapping(config.get("rootfs"), "attestation config rootfs")
+    diff_ids = rootfs.get("diff_ids")
+    if (
+        config.get("architecture") != "unknown"
+        or config.get("os") != "unknown"
+        or rootfs.get("type") != "layers"
+        or diff_ids != statement_digests
+    ):
+        raise EvidenceError("legacy attestation configuration is invalid")
 
 
 def verify_image_config(
@@ -287,7 +343,9 @@ def verify_provenance(
     target: str,
     material_digests: set[str],
     runner_evidence_digest: str | None,
-) -> str:
+    release_evidence_digest: str | None,
+    release_evidence_uri: str | None,
+) -> tuple[str, str, str]:
     definition = require_mapping(
         predicate.get("buildDefinition"), "SLSA v1 build definition"
     )
@@ -318,6 +376,33 @@ def verify_provenance(
         )
     ):
         raise EvidenceError("provenance runner evidence does not match the release")
+    actual_release_evidence = args.get("build-arg:RELEASE_AUTHORITY_EVIDENCE_SHA256")
+    if (
+        not isinstance(actual_release_evidence, str)
+        or not DIGEST.fullmatch(actual_release_evidence)
+        or (
+            release_evidence_digest is not None
+            and actual_release_evidence != release_evidence_digest
+        )
+    ):
+        raise EvidenceError("provenance authority evidence does not match the release")
+    actual_release_evidence_uri = args.get("build-arg:RELEASE_AUTHORITY_EVIDENCE_URI")
+    if (
+        not isinstance(actual_release_evidence_uri, str)
+        or not re.fullmatch(
+            r"https://gitea\.misaka\.ai/api/packages/inator3000/generic/"
+            r"release-evidence/[A-Za-z0-9][A-Za-z0-9._+-]{0,255}/"
+            r"release-evidence\.json",
+            actual_release_evidence_uri,
+        )
+        or (
+            release_evidence_uri is not None
+            and actual_release_evidence_uri != release_evidence_uri
+        )
+    ):
+        raise EvidenceError(
+            "provenance authority evidence URI does not match the release"
+        )
     if request.get("secrets", []) != [] or request.get("ssh", []) != []:
         raise EvidenceError("provenance unexpectedly records secret or SSH inputs")
     internal = require_mapping(
@@ -335,7 +420,11 @@ def verify_provenance(
         raise EvidenceError("SLSA v1 invocation identity is missing")
     if completeness.get("request") is not True:
         raise EvidenceError("SLSA v1 request completeness is not asserted")
-    return actual_runner_evidence
+    return (
+        actual_runner_evidence,
+        actual_release_evidence,
+        actual_release_evidence_uri,
+    )
 
 
 def verify_sbom(predicate: dict[str, Any]) -> None:
@@ -365,6 +454,7 @@ def verify(
     runnable: Any,
     config: Any,
     attestation: Any,
+    attestation_config: Any,
     statements: dict[str, Any],
     reference: str,
     repository: str,
@@ -376,6 +466,8 @@ def verify(
     version_arg: str,
     material_digests: set[str],
     runner_evidence_digest: str | None,
+    release_evidence_digest: str | None,
+    release_evidence_uri: str | None,
 ) -> dict[str, Any]:
     if (
         not REPOSITORY.fullmatch(repository)
@@ -392,18 +484,40 @@ def verify(
             runner_evidence_digest is not None
             and not DIGEST.fullmatch(runner_evidence_digest)
         )
+        or (
+            release_evidence_digest is not None
+            and not DIGEST.fullmatch(release_evidence_digest)
+        )
+        or (
+            release_evidence_uri is not None
+            and not re.fullmatch(
+                r"https://gitea\.misaka\.ai/api/packages/inator3000/generic/"
+                r"release-evidence/[A-Za-z0-9][A-Za-z0-9._+-]{0,255}/"
+                r"release-evidence\.json",
+                release_evidence_uri,
+            )
+        )
     ):
         raise EvidenceError("remote image evidence input is invalid")
     expected_digest = require_digest(
         reference.removeprefix(f"{repository}@"), "remote image digest"
     )
-    _, _, runnable_digest, attestation_digest = root_descriptors(root)
+    runnable_descriptor, _, runnable_digest, attestation_digest = root_descriptors(root)
     runnable_config_descriptor(runnable)
     verify_image_config(config, revision=revision, version=version, kind=kind)
+    attestation_config_value = attestation_config_descriptor(
+        attestation, runnable_descriptor=runnable_descriptor
+    )
     layers = attestation_layers(attestation)
-    expected_layer_digests = {
+    statement_digests = [
         require_digest(layer["digest"], "attestation layer digest") for layer in layers
-    }
+    ]
+    verify_attestation_config(
+        attestation_config,
+        media_type=attestation_config_value["mediaType"],
+        statement_digests=statement_digests,
+    )
+    expected_layer_digests = set(statement_digests)
     if set(statements) != expected_layer_digests:
         raise EvidenceError(
             "fetched in-toto statements do not match the attestation manifest"
@@ -420,7 +534,11 @@ def verify(
             runnable_digest=runnable_digest,
         )
     verify_sbom(predicates[SPDX_PREDICATE])
-    actual_runner_evidence_digest = verify_provenance(
+    (
+        actual_runner_evidence_digest,
+        actual_release_evidence_digest,
+        actual_release_evidence_uri,
+    ) = verify_provenance(
         predicates[SLSA_V1_PREDICATE],
         revision=revision,
         version_arg=version_arg,
@@ -428,6 +546,8 @@ def verify(
         target=target,
         material_digests=material_digests,
         runner_evidence_digest=runner_evidence_digest,
+        release_evidence_digest=release_evidence_digest,
+        release_evidence_uri=release_evidence_uri,
     )
     return {
         "attestationManifestDigest": attestation_digest,
@@ -435,6 +555,8 @@ def verify(
         "kind": kind,
         "platform": "linux/amd64",
         "repository": repository,
+        "releaseAuthorityEvidenceDigest": actual_release_evidence_digest,
+        "releaseAuthorityEvidenceUri": actual_release_evidence_uri,
         "revision": revision,
         "runnerEvidenceDigest": actual_runner_evidence_digest,
         "runnableManifestDigest": runnable_digest,
@@ -469,6 +591,15 @@ def verify_files(args: argparse.Namespace) -> dict[str, Any]:
         expected_digest=attestation_descriptor["digest"],
         expected_size=attestation_descriptor["size"],
     )
+    attestation_config_value = attestation_config_descriptor(
+        attestation, runnable_descriptor=runnable_descriptor
+    )
+    attestation_config, _ = load_blob(
+        args.attestation_config,
+        "remote attestation configuration",
+        expected_digest=attestation_config_value["digest"],
+        expected_size=attestation_config_value["size"],
+    )
     layers = attestation_layers(attestation)
     statements: dict[str, Any] = {}
     for layer in layers:
@@ -494,6 +625,7 @@ def verify_files(args: argparse.Namespace) -> dict[str, Any]:
         runnable=runnable,
         config=config,
         attestation=attestation,
+        attestation_config=attestation_config,
         statements=statements,
         reference=args.reference,
         repository=args.repository,
@@ -505,6 +637,8 @@ def verify_files(args: argparse.Namespace) -> dict[str, Any]:
         version_arg=args.version_arg,
         material_digests=set(args.material_digest),
         runner_evidence_digest=args.runner_evidence_digest,
+        release_evidence_digest=args.release_evidence_digest,
+        release_evidence_uri=args.release_evidence_uri,
     )
 
 
@@ -514,6 +648,7 @@ def main() -> None:
     parser.add_argument("--runnable", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--attestation", required=True, type=Path)
+    parser.add_argument("--attestation-config", required=True, type=Path)
     parser.add_argument("--statements", required=True, type=Path)
     parser.add_argument("--reference", required=True)
     parser.add_argument("--repository", required=True)
@@ -525,6 +660,8 @@ def main() -> None:
     parser.add_argument("--version-arg", required=True)
     parser.add_argument("--material-digest", required=True, action="append")
     parser.add_argument("--runner-evidence-digest")
+    parser.add_argument("--release-evidence-digest")
+    parser.add_argument("--release-evidence-uri")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if args.output.exists():

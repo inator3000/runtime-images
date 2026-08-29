@@ -29,6 +29,13 @@ GRYPE_DB_SHA256 = "9" * 64
 GRYPE_DB_BUILT = "2026-08-28T09:21:39Z"
 GRYPE_DB_SCHEMA = "v6.1.9"
 OPENSSL_VERSION = "3.5.7-1"
+RELEASE_EVIDENCE_SHA256 = "a" * 64
+RELEASE_EVIDENCE_URI = (
+    "https://gitea.misaka.ai/api/packages/inator3000/generic/"
+    "release-evidence/signer-3.14.6-r2.evidence-"
+    + RELEASE_EVIDENCE_SHA256
+    + "/release-evidence.json"
+)
 PACKAGE_VERSIONS = {
     "inator-agent-kit": "1.0.0",
     "cryptography": "1.0.0",
@@ -351,6 +358,8 @@ class SignerBundleTests(unittest.TestCase):
                 provenance=provenance,
                 checksums=checksums,
                 versions=versions,
+                release_evidence_sha256=RELEASE_EVIDENCE_SHA256,
+                release_evidence_uri=RELEASE_EVIDENCE_URI,
             )
             document = json.loads(metadata.read_bytes())
             statement = json.loads(provenance.read_bytes())
@@ -362,6 +371,13 @@ class SignerBundleTests(unittest.TestCase):
             self.assertEqual(
                 statement["predicate"]["runDetails"]["metadata"],
                 {"invocationId": REVISION},
+            )
+            self.assertIn(
+                {
+                    "digest": {"sha256": RELEASE_EVIDENCE_SHA256},
+                    "uri": RELEASE_EVIDENCE_URI,
+                },
+                statement["predicate"]["buildDefinition"]["resolvedDependencies"],
             )
             self.assertEqual(len(checksums.read_text().splitlines()), 5)
 
@@ -436,6 +452,8 @@ class SignerBundleTests(unittest.TestCase):
                     provenance=root / "provenance.json",
                     checksums=root / "SHA256SUMS",
                     versions=self.versions(root),
+                    release_evidence_sha256=RELEASE_EVIDENCE_SHA256,
+                    release_evidence_uri=RELEASE_EVIDENCE_URI,
                 )
 
     def test_bundle_and_evidence_size_boundaries_are_fail_closed(self) -> None:

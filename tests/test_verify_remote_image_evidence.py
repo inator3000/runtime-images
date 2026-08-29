@@ -16,10 +16,16 @@ ROOT_DIGEST = "sha256:" + ("b" * 64)
 RUNNABLE_DIGEST = "sha256:" + ("c" * 64)
 ATTESTATION_DIGEST = "sha256:" + ("d" * 64)
 CONFIG_DIGEST = "sha256:" + ("e" * 64)
+ATTESTATION_CONFIG_DIGEST = "sha256:" + ("f" * 64)
 SBOM_DIGEST = "sha256:" + ("1" * 64)
 PROVENANCE_DIGEST = "sha256:" + ("2" * 64)
 MATERIAL_DIGEST = "sha256:" + ("3" * 64)
 RUNNER_EVIDENCE_DIGEST = "sha256:" + ("5" * 64)
+RELEASE_EVIDENCE_DIGEST = "sha256:" + ("6" * 64)
+RELEASE_EVIDENCE_URI = (
+    "https://gitea.misaka.ai/api/packages/inator3000/generic/"
+    f"release-evidence/signer-3.14.6-r2.evidence-{'6' * 64}/release-evidence.json"
+)
 REPOSITORY = "gitea.misaka.ai/inator3000/signer-runtime"
 TAG = "3.14.6-r2"
 
@@ -55,7 +61,13 @@ def evidence() -> dict[str, object]:
             "digest": CONFIG_DIGEST,
             "size": 900,
         },
-        "layers": [{"digest": "sha256:" + ("4" * 64), "size": 1000}],
+        "layers": [
+            {
+                "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                "digest": "sha256:" + ("4" * 64),
+                "size": 1000,
+            }
+        ],
     }
     config = {
         "architecture": "amd64",
@@ -74,6 +86,12 @@ def evidence() -> dict[str, object]:
     attestation = {
         "schemaVersion": 2,
         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
+        "config": {
+            "mediaType": "application/vnd.oci.empty.v1+json",
+            "digest": ATTESTATION_CONFIG_DIGEST,
+            "size": 2,
+        },
         "layers": [
             {
                 "mediaType": "application/vnd.in-toto+json",
@@ -88,6 +106,11 @@ def evidence() -> dict[str, object]:
                 "annotations": {"in-toto.io/predicate-type": SLSA_V1_PREDICATE},
             },
         ],
+        "subject": {
+            "digest": RUNNABLE_DIGEST,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "size": 700,
+        },
     }
     subject = [
         {
@@ -127,6 +150,12 @@ def evidence() -> dict[str, object]:
                                 "build-arg:RELEASE_RUNNER_EVIDENCE_SHA256": (
                                     RUNNER_EVIDENCE_DIGEST
                                 ),
+                                "build-arg:RELEASE_AUTHORITY_EVIDENCE_SHA256": (
+                                    RELEASE_EVIDENCE_DIGEST
+                                ),
+                                "build-arg:RELEASE_AUTHORITY_EVIDENCE_URI": (
+                                    RELEASE_EVIDENCE_URI
+                                ),
                                 "build-arg:SIGNER_VERSION": TAG,
                                 "target": "signer-runtime",
                             },
@@ -156,6 +185,7 @@ def evidence() -> dict[str, object]:
         "runnable": runnable,
         "config": config,
         "attestation": attestation,
+        "attestation_config": {},
         "statements": statements,
     }
 
@@ -166,6 +196,7 @@ def verify_fixture(documents: dict[str, object]) -> dict[str, object]:
         runnable=documents["runnable"],
         config=documents["config"],
         attestation=documents["attestation"],
+        attestation_config=documents["attestation_config"],
         statements=documents["statements"],
         reference=f"{REPOSITORY}@{ROOT_DIGEST}",
         repository=REPOSITORY,
@@ -177,6 +208,8 @@ def verify_fixture(documents: dict[str, object]) -> dict[str, object]:
         version_arg="SIGNER_VERSION",
         material_digests={MATERIAL_DIGEST},
         runner_evidence_digest=RUNNER_EVIDENCE_DIGEST,
+        release_evidence_digest=RELEASE_EVIDENCE_DIGEST,
+        release_evidence_uri=RELEASE_EVIDENCE_URI,
     )
 
 
@@ -233,6 +266,24 @@ class RemoteImageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "invocation"):
             verify_fixture(documents)
 
+        documents = copy.deepcopy(evidence())
+        args = documents["statements"][PROVENANCE_DIGEST]["predicate"][
+            "buildDefinition"
+        ]["externalParameters"]["request"]["args"]
+        del args["build-arg:RELEASE_AUTHORITY_EVIDENCE_SHA256"]
+        with self.assertRaisesRegex(EvidenceError, "authority evidence"):
+            verify_fixture(documents)
+
+        documents = copy.deepcopy(evidence())
+        args = documents["statements"][PROVENANCE_DIGEST]["predicate"][
+            "buildDefinition"
+        ]["externalParameters"]["request"]["args"]
+        args["build-arg:RELEASE_AUTHORITY_EVIDENCE_URI"] = (
+            "https://attacker.invalid/release-evidence.json"
+        )
+        with self.assertRaisesRegex(EvidenceError, "evidence URI"):
+            verify_fixture(documents)
+
     def test_rejects_missing_pinned_material_or_empty_sbom(self) -> None:
         documents = copy.deepcopy(evidence())
         documents["statements"][PROVENANCE_DIGEST]["predicate"]["buildDefinition"][
@@ -257,6 +308,59 @@ class RemoteImageEvidenceTests(unittest.TestCase):
             "https://in-toto.io/Statement/v0.1"
         )
         with self.assertRaisesRegex(EvidenceError, "identity"):
+            verify_fixture(documents)
+
+    def test_rejects_missing_config_descriptor_or_untrusted_runnable_layer(
+        self,
+    ) -> None:
+        documents = copy.deepcopy(evidence())
+        del documents["attestation"]["config"]
+        with self.assertRaisesRegex(EvidenceError, "attestation config"):
+            verify_fixture(documents)
+
+        documents = copy.deepcopy(evidence())
+        documents["runnable"]["layers"][0]["mediaType"] = (
+            "application/vnd.attacker.layer"
+        )
+        with self.assertRaisesRegex(EvidenceError, "layer media type"):
+            verify_fixture(documents)
+
+    def test_rejects_a_semantically_forged_attestation_config(self) -> None:
+        documents = copy.deepcopy(evidence())
+        documents["attestation_config"] = {"forged": True}
+        with self.assertRaisesRegex(EvidenceError, "not empty"):
+            verify_fixture(documents)
+
+    def test_accepts_the_legacy_buildkit_attestation_image_config(self) -> None:
+        documents = copy.deepcopy(evidence())
+        documents["attestation"]["config"]["mediaType"] = (
+            "application/vnd.oci.image.config.v1+json"
+        )
+        del documents["attestation"]["artifactType"]
+        del documents["attestation"]["subject"]
+        documents["attestation_config"] = {
+            "architecture": "unknown",
+            "os": "unknown",
+            "rootfs": {
+                "type": "layers",
+                "diff_ids": [
+                    SBOM_DIGEST,
+                    PROVENANCE_DIGEST,
+                ],
+            },
+        }
+        verify_fixture(documents)
+
+        documents["attestation_config"]["rootfs"]["diff_ids"][0] = "sha256:" + (
+            "7" * 64
+        )
+        with self.assertRaisesRegex(EvidenceError, "legacy attestation"):
+            verify_fixture(documents)
+
+    def test_rejects_an_oci_artifact_config_not_bound_to_the_runnable(self) -> None:
+        documents = copy.deepcopy(evidence())
+        documents["attestation"]["subject"]["digest"] = "sha256:" + ("9" * 64)
+        with self.assertRaisesRegex(EvidenceError, "not bound"):
             verify_fixture(documents)
 
 

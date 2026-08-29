@@ -2,21 +2,15 @@
 set -euo pipefail
 
 image="${1:?exact runtime image is required}"
-immutable_tag="${2:?immutable runtime tag is required}"
-predicate="${3:?OpenVEX predicate is required}"
-public_key="${4:?Cosign public key is required}"
-cosign_image="${5:?Cosign image is required}"
-ci_kit_root="${6:?ci-kit root is required}"
+predicate="${2:?OpenVEX predicate is required}"
+public_key="${3:?Cosign public key is required}"
+cosign_image="${4:?Cosign image is required}"
+ci_kit_root="${5:?ci-kit root is required}"
 
 exact_image_pattern='^[a-z0-9][a-z0-9.:/_-]*/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$'
-immutable_tag_pattern='^[a-z0-9][a-z0-9.:/_-]*/[a-z0-9][a-z0-9._/-]*:[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*$'
 cosign_image_pattern='^gcr\.io/projectsigstore/cosign:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$'
 [[ "${image}" =~ ${exact_image_pattern} ]] || {
   echo "runtime image must be an exact digest reference" >&2
-  exit 1
-}
-[[ "${immutable_tag}" =~ ${immutable_tag_pattern} ]] || {
-  echo "runtime tag must be immutable" >&2
   exit 1
 }
 [[ "${cosign_image}" =~ ${cosign_image_pattern} ]] || {
@@ -24,11 +18,6 @@ cosign_image_pattern='^gcr\.io/projectsigstore/cosign:v[0-9]+\.[0-9]+\.[0-9]+@sh
   exit 1
 }
 image_repository="${image%@sha256:*}"
-tag_repository="${immutable_tag%:*}"
-[ "${image_repository}" = "${tag_repository}" ] || {
-  echo "runtime image and tag repositories do not match" >&2
-  exit 1
-}
 [ "${image_repository}" = "gitea.misaka.ai/inator3000/python-runtime" ] || {
   echo "runtime attestation repository is not trusted" >&2
   exit 1
@@ -50,6 +39,12 @@ esac
   echo "pinned ci-kit digest parser is unavailable" >&2
   exit 1
 }
+[ -f "$(dirname "$0")/verify_release_reference.py" ] || {
+  echo "exact release reference verifier is unavailable" >&2
+  exit 1
+}
+python3 "$(dirname "$0")/verify_release_reference.py" \
+  --repository "${image_repository}" "${image}" >/dev/null
 registry_user="${REGISTRY_USER}"
 registry_password="${REGISTRY_PASSWORD}"
 cosign_private_key="${COSIGN_PRIVATE_KEY}"
@@ -126,16 +121,6 @@ head_manifest() {
     --dump-header "${headers}" --write-out '%{http_code}' --head \
     --netrc-file "${netrc}" --header "Accept: ${accept_header}" \
     "https://${registry}/v2/${registry_path}/manifests/${reference}"
-}
-
-tag_status="$(head_manifest "${immutable_tag##*:}")"
-[ "${tag_status}" = 200 ] || {
-  echo "immutable runtime tag is unavailable (HTTP ${tag_status})" >&2
-  exit 1
-}
-[ "$(registry_digest)" = "${image_digest}" ] || {
-  echo "immutable runtime tag does not resolve to the attested digest" >&2
-  exit 1
 }
 
 run_cosign() {
@@ -234,6 +219,6 @@ post_verify_status="$(head_manifest "${attachment_tag}")"
   exit 1
 }
 
-printf '%s@%s\n' \
-  "${image_repository}:${attachment_tag}" \
-  "${attachment_digest}"
+python3 "$(dirname "$0")/verify_release_reference.py" \
+  --repository "${image_repository}" \
+  "${image_repository}@${attachment_digest}"

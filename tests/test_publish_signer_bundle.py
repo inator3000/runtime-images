@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import stat
@@ -75,6 +76,24 @@ def remote_payloads(transport: FakeTransport) -> dict[str, bytes]:
 
 
 class PublishSignerBundleTests(unittest.TestCase):
+    def test_release_evidence_uses_a_separate_single_file_package(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / publisher.RELEASE_EVIDENCE_NAME
+            path.write_bytes(b'{"schema":1}\n')
+            transport = FakeTransport()
+            digest = publisher.publish_release_evidence(
+                version="signer-3.14.6-r2",
+                path=path,
+                transport=transport,
+            )
+            expected_path = publisher._package_path(
+                publisher.RELEASE_EVIDENCE_PACKAGE,
+                "signer-3.14.6-r2",
+                publisher.RELEASE_EVIDENCE_NAME,
+            )
+            self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(transport.files, {expected_path: path.read_bytes()})
+
     def test_exact_six_files_are_snapshotted_published_and_reread(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

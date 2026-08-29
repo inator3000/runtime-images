@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "image": "gitea.misaka.ai/inator3000/python-runtime@sha256:3fd3cda777f8a69eb117b10216bdea80c821fcf53a57b9d718cd81d841ed2fb3",
-  "tag": "gitea.misaka.ai/inator3000/python-runtime:3.14.6-r1",
   "predicate": "security/openvex.json",
   "predicateSha256": "d1f1bea1e62061ff477e0c0e73f280bb1a9abf3805b1effca0e7f15c51fe55e2"
 }

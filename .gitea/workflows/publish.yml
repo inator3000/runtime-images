@@ -43,7 +43,9 @@ jobs:
             scripts/verify_node_images.sh \
             scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
-            scripts/publish_attestation.sh
+            scripts/publish_attestation.sh \
+            scripts/assert_clean_release_source.sh \
+            scripts/hermetic_git.sh
 
   images:
     runs-on: inator-dev
@@ -64,9 +66,13 @@ jobs:
           set -euo pipefail
           [[ "${REQUESTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
           source_root="$(pwd -P)"
+          source_assert_home="$(mktemp -d "${RUNNER_TEMP:?}/runtime-source-assert.XXXXXX")"
           test "$(git rev-parse HEAD)" = "${REQUESTED_SHA}"
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
-          printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
+          {
+            printf 'SOURCE_ROOT=%s\n' "${source_root}"
+            printf 'SOURCE_ASSERT_GIT_HOME=%s\n' "${source_assert_home}"
+          } >> "${GITHUB_ENV}"
 
       - name: Read and validate the version manifest
         shell: bash
@@ -89,6 +95,7 @@ jobs:
             scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
             scripts/publish_attestation.sh \
+            scripts/assert_clean_release_source.sh \
             scripts/hermetic_git.sh \
             scripts/refetch_release_tag.sh
 
@@ -97,6 +104,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${GITHUB_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           runtime_image="gitea.misaka.ai/inator3000/python-runtime:${CI_IMAGE_TAG}"
           builder_image="gitea.misaka.ai/inator3000/python-builder:${CI_IMAGE_TAG}"
           docker build \
@@ -130,6 +139,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${GITHUB_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           node_runtime_image="gitea.misaka.ai/inator3000/node-runtime:${CI_IMAGE_TAG}"
           node_builder_image="gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}"
           python_node_runtime_image="gitea.misaka.ai/inator3000/python-node-runtime:${CI_IMAGE_TAG}"
@@ -250,6 +261,14 @@ jobs:
             "gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}" \
             "gitea.misaka.ai/inator3000/python-node-runtime:${CI_IMAGE_TAG}" \
             >/dev/null 2>&1 || true
+          if [ -n "${SOURCE_ASSERT_GIT_HOME:-}" ]; then
+            case "${SOURCE_ASSERT_GIT_HOME}" in
+              "${RUNNER_TEMP:?}"/runtime-source-assert.*)
+                rm -rf -- "${SOURCE_ASSERT_GIT_HOME}"
+                ;;
+              *) echo "refusing unexpected source assertion home" >&2; exit 1 ;;
+            esac
+          fi
 
   publish:
     name: Publish on a disposable release runner
@@ -400,6 +419,7 @@ jobs:
           {
             printf 'SOURCE_ROOT=%s\n' "${source_root}"
             printf 'CI_KIT_PUBLISH_ROOT=%s\n' "${ci_kit_root}"
+            printf 'SOURCE_ASSERT_GIT_HOME=%s\n' "${git_home}"
           } >> "${GITHUB_ENV}"
 
       - name: Validate exact release source and live tag authority
@@ -445,6 +465,39 @@ jobs:
             "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
             "initial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
+      - name: Freeze and publish recoverable runner and authority evidence
+        shell: bash
+        env:
+          GITEA_PACKAGE_USER: ${{ secrets.REGISTRY_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
+          release_version="${RELEASE_REF#refs/tags/}"
+          [[ "${release_version}" =~ ^(python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$ ]]
+          evidence="${RUNTIME_RELEASE_ROOT}/release-evidence.json"
+          evidence_digest="$(python3 scripts/release_evidence.py \
+            --runner "${RUNTIME_RELEASE_ROOT}/runner-evidence.txt" \
+            --authority "${RUNTIME_RELEASE_ROOT}/tag-authority-initial.json" \
+            --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --output "${evidence}")"
+          evidence_version="${release_version}.evidence-${evidence_digest#sha256:}"
+          remote_digest="$(python3 scripts/publish_signer_bundle.py \
+            --release-evidence --version "${evidence_version}" "${evidence}" \
+            | awk '$2 == "release-evidence.json" { print "sha256:" $1 }')"
+          test "${remote_digest}" = "${evidence_digest}"
+          evidence_uri="https://gitea.misaka.ai/api/packages/inator3000/generic/release-evidence/${evidence_version}/release-evidence.json"
+          {
+            printf 'RELEASE_AUTHORITY_EVIDENCE_SHA256=%s\n' "${evidence_digest}"
+            printf 'RELEASE_AUTHORITY_EVIDENCE_URI=%s\n' "${evidence_uri}"
+          } >> "${GITHUB_ENV}"
+
       - name: Build and verify Python publication candidates
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
@@ -453,6 +506,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           runtime_image="gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}"
           builder_image="gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}"
           docker build --target runtime \
@@ -460,6 +515,8 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
             --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
@@ -469,6 +526,8 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
             --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
@@ -485,6 +544,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           node_runtime_image="gitea.misaka.ai/inator3000/node-runtime:${NODE_RUNTIME_TAG}"
           node_builder_image="gitea.misaka.ai/inator3000/node-builder:${NODE_BUILDER_TAG}"
           hybrid_image="gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG}"
@@ -494,6 +555,8 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}"
             --build-arg "IMAGE_REVISION=${RELEASE_SHA}"
             --build-arg "RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}"
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}"
+            --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}"
             --build-arg "NODE_VERSION=${NODE_VERSION}"
             --build-arg "NODE_UPSTREAM_NPM_VERSION=${NODE_UPSTREAM_NPM_VERSION}"
             --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
@@ -539,22 +602,25 @@ jobs:
             local image="${2:?image is required}"
             local version="${3:?version is required}"
             local vex="${4:-}"
+            local scan_image="${image%:*}:sha-${RELEASE_SHA}"
+            docker tag "${image}" "${scan_image}"
             CI_KIT_ROOT="${CI_KIT_PUBLISH_ROOT}" \
             CI_APP_NAME="${app}" CI_COMMIT_SHA="${RELEASE_SHA}" \
             CI_DEPLOY_DIR="${SOURCE_ROOT}" CI_GRYPE_IMAGE="${GRYPE_IMAGE}" \
             CI_IMAGE_SCAN_POLICY=block-fixable-high-critical \
-            CI_IMAGE_SCAN_VEX_FILE="${vex}" APP_IMAGE="${image}" \
+            CI_IMAGE_SCAN_VEX_FILE="${vex}" APP_IMAGE="${scan_image}" \
             APP_REVISION="${RELEASE_SHA}" APP_VERSION="${version}" \
               bash "${CI_KIT_PUBLISH_ROOT}/scripts/image_scan.sh"
+            docker image rm "${scan_image}" >/dev/null
           }
           case "${RELEASE_REF}" in
             refs/tags/python-*)
               scan_image python-runtime \
                 "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
-                "${RUNTIME_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+                "${RUNTIME_VERSION}" security/openvex.json
               scan_image python-builder \
                 "gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}" \
-                "${BUILDER_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+                "${BUILDER_VERSION}" security/openvex.json
               ;;
             refs/tags/node-*)
               scan_image node-runtime \
@@ -565,7 +631,7 @@ jobs:
                 "${NODE_BUILDER_VERSION}"
               scan_image python-node-runtime \
                 "gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG}" \
-                "${PYTHON_NODE_RUNTIME_VERSION}" "${SOURCE_ROOT}/security/openvex.json"
+                "${PYTHON_NODE_RUNTIME_VERSION}" security/openvex.json
               ;;
             *) exit 1 ;;
           esac
@@ -608,6 +674,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           material="${PYTHON_IMAGE##*@}"
           runtime=(gitea.misaka.ai/inator3000/python-runtime "${RUNTIME_TAG}" "${RUNTIME_VERSION}" python-runtime runtime RUNTIME_VERSION)
           builder=(gitea.misaka.ai/inator3000/python-builder "${BUILDER_TAG}" "${BUILDER_VERSION}" python-builder builder BUILDER_VERSION)
@@ -617,16 +685,22 @@ jobs:
               "${values[0]}" "${values[1]}" "${CI_KIT_PUBLISH_ROOT}" preflight \
               "${RELEASE_SHA}" "${values[2]}" "${values[3]}" "${values[4]}" \
               "${values[5]}" "${material}" \
-              "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_URI}" >/dev/null
           done
           runtime_stage="$(scripts/publish_image.sh "${runtime[0]}:${runtime[1]}" \
             "${runtime[0]}" "${runtime[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
             "${RELEASE_SHA}" "${runtime[2]}" "${runtime[3]}" "${runtime[4]}" \
-            "${runtime[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${runtime[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           builder_stage="$(scripts/publish_image.sh "${builder[0]}:${builder[1]}" \
             "${builder[0]}" "${builder[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
             "${RELEASE_SHA}" "${builder[2]}" "${builder[3]}" "${builder[4]}" \
-            "${builder[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${builder[5]}" "${material}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           {
             printf 'PYTHON_RUNTIME_STAGE=%s\n' "${runtime_stage}"
             printf 'PYTHON_BUILDER_STAGE=%s\n' "${builder_stage}"
@@ -642,6 +716,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           materials="${NODE_IMAGE##*@},${PYTHON_IMAGE##*@}"
           runtime=(gitea.misaka.ai/inator3000/node-runtime "${NODE_RUNTIME_TAG}" "${NODE_RUNTIME_VERSION}" node-runtime node-runtime NODE_RUNTIME_VERSION)
           builder=(gitea.misaka.ai/inator3000/node-builder "${NODE_BUILDER_TAG}" "${NODE_BUILDER_VERSION}" node-builder node-builder NODE_BUILDER_VERSION)
@@ -652,20 +728,28 @@ jobs:
               "${values[0]}" "${values[1]}" "${CI_KIT_PUBLISH_ROOT}" preflight \
               "${RELEASE_SHA}" "${values[2]}" "${values[3]}" "${values[4]}" \
               "${values[5]}" "${materials}" \
-              "${RELEASE_RUNNER_EVIDENCE_SHA256}" >/dev/null
+              "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+              "${RELEASE_AUTHORITY_EVIDENCE_URI}" >/dev/null
           done
           node_runtime_stage="$(scripts/publish_image.sh "${runtime[0]}:${runtime[1]}" \
             "${runtime[0]}" "${runtime[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
             "${RELEASE_SHA}" "${runtime[2]}" "${runtime[3]}" "${runtime[4]}" \
-            "${runtime[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${runtime[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           node_builder_stage="$(scripts/publish_image.sh "${builder[0]}:${builder[1]}" \
             "${builder[0]}" "${builder[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
             "${RELEASE_SHA}" "${builder[2]}" "${builder[3]}" "${builder[4]}" \
-            "${builder[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${builder[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           hybrid_stage="$(scripts/publish_image.sh "${hybrid[0]}:${hybrid[1]}" \
             "${hybrid[0]}" "${hybrid[1]}" "${CI_KIT_PUBLISH_ROOT}" stage \
             "${RELEASE_SHA}" "${hybrid[2]}" "${hybrid[3]}" "${hybrid[4]}" \
-            "${hybrid[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${hybrid[5]}" "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           {
             printf 'NODE_RUNTIME_STAGE=%s\n' "${node_runtime_stage}"
             printf 'NODE_BUILDER_STAGE=%s\n' "${node_builder_stage}"
@@ -712,21 +796,36 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           material="${PYTHON_IMAGE##*@}"
           runtime_ref="$(scripts/publish_image.sh "${PYTHON_RUNTIME_STAGE}" \
             gitea.misaka.ai/inator3000/python-runtime "${RUNTIME_TAG}" \
             "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${RUNTIME_VERSION}" \
             python-runtime runtime RUNTIME_VERSION "${material}" \
-            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           builder_ref="$(scripts/publish_image.sh "${PYTHON_BUILDER_STAGE}" \
             gitea.misaka.ai/inator3000/python-builder "${BUILDER_TAG}" \
             "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${BUILDER_VERSION}" \
             python-builder builder BUILDER_VERSION "${material}" \
-            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           attestation_ref="$(scripts/publish_attestation.sh \
-            "${runtime_ref}" "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
-            "${SOURCE_ROOT}/security/openvex.json" "${SOURCE_ROOT}/security/cosign.pub" \
+            "${runtime_ref}" "${SOURCE_ROOT}/security/openvex.json" \
+            "${SOURCE_ROOT}/security/cosign.pub" \
             "${COSIGN_IMAGE}" "${CI_KIT_PUBLISH_ROOT}")"
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/python-runtime \
+            "${runtime_ref}" >/dev/null
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/python-builder \
+            "${builder_ref}" >/dev/null
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/python-runtime \
+            "${attestation_ref}" >/dev/null
           {
             echo "## Immutable Python base images"
             echo
@@ -737,6 +836,8 @@ jobs:
             echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
             echo
             echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
+            echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
             echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
             echo
@@ -753,22 +854,39 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
+          scripts/assert_clean_release_source.sh \
+            "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
           materials="${NODE_IMAGE##*@},${PYTHON_IMAGE##*@}"
           node_runtime_ref="$(scripts/publish_image.sh "${NODE_RUNTIME_STAGE}" \
             gitea.misaka.ai/inator3000/node-runtime "${NODE_RUNTIME_TAG}" \
             "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${NODE_RUNTIME_VERSION}" \
             node-runtime node-runtime NODE_RUNTIME_VERSION "${materials}" \
-            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           node_builder_ref="$(scripts/publish_image.sh "${NODE_BUILDER_STAGE}" \
             gitea.misaka.ai/inator3000/node-builder "${NODE_BUILDER_TAG}" \
             "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${NODE_BUILDER_VERSION}" \
             node-builder node-builder NODE_BUILDER_VERSION "${materials}" \
-            "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
           hybrid_ref="$(scripts/publish_image.sh "${PYTHON_NODE_RUNTIME_STAGE}" \
             gitea.misaka.ai/inator3000/python-node-runtime "${PYTHON_NODE_RUNTIME_TAG}" \
             "${CI_KIT_PUBLISH_ROOT}" promote "${RELEASE_SHA}" "${PYTHON_NODE_RUNTIME_VERSION}" \
             python-node-runtime python-node-runtime PYTHON_NODE_RUNTIME_VERSION \
-            "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}")"
+            "${materials}" "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
+            "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/node-runtime \
+            "${node_runtime_ref}" >/dev/null
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/node-builder \
+            "${node_builder_ref}" >/dev/null
+          python3 scripts/verify_release_reference.py \
+            --repository gitea.misaka.ai/inator3000/python-node-runtime \
+            "${hybrid_ref}" >/dev/null
           {
             echo "## Immutable Node base images"
             echo
@@ -779,6 +897,8 @@ jobs:
             echo "\`PYTHON_NODE_RUNTIME_IMAGE=${hybrid_ref}\`"
             echo
             echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
+            echo
+            echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
             echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
             echo

@@ -18,6 +18,8 @@ from typing import BinaryIO, Protocol, Self
 HOST = "gitea.misaka.ai"
 OWNER = "inator3000"
 PACKAGE = "signer-bundle"
+RELEASE_EVIDENCE_PACKAGE = "release-evidence"
+RELEASE_EVIDENCE_NAME = "release-evidence.json"
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$")
 
 ROOTFS_NAME = "inator-signer-rootfs.tar.gz"
@@ -35,6 +37,7 @@ EXPECTED_FILES = frozenset({ROOTFS_NAME, CHECKSUMS_NAME, *JSON_NAMES})
 ROOTFS_MAX_BYTES = 256 * 1024 * 1024
 JSON_MAX_BYTES = 64 * 1024 * 1024
 CHECKSUMS_MAX_BYTES = 64 * 1024
+RELEASE_EVIDENCE_MAX_BYTES = 4 * 1024 * 1024
 MAX_AGGREGATE_BYTES = 512 * 1024 * 1024
 COPY_CHUNK_BYTES = 1024 * 1024
 
@@ -305,8 +308,12 @@ def _remote_identity(
     return digest.hexdigest(), size
 
 
+def _package_path(package: str, version: str, name: str) -> str:
+    return f"/api/packages/{OWNER}/generic/{package}/{version}/{name}"
+
+
 def _path(version: str, name: str) -> str:
-    return f"/api/packages/{OWNER}/generic/{PACKAGE}/{version}/{name}"
+    return _package_path(PACKAGE, version, name)
 
 
 def _check_remote(
@@ -315,8 +322,9 @@ def _check_remote(
     version: str,
     source: PinnedFile,
     expected: tuple[str, int],
+    package: str = PACKAGE,
 ) -> bool:
-    response = transport.request("GET", _path(version, source.name))
+    response = transport.request("GET", _package_path(package, version, source.name))
     if response.status == 404:
         response.body.close()
         return False
@@ -421,6 +429,62 @@ def publish_files(
             source.close()
 
 
+def publish_release_evidence(
+    *,
+    version: str,
+    path: Path,
+    transport: Transport,
+    preflight: bool = False,
+) -> str:
+    if not SAFE_COMPONENT.fullmatch(version):
+        raise PublishError("release evidence version is invalid")
+    if path.name != RELEASE_EVIDENCE_NAME:
+        raise PublishError("release evidence filename is invalid")
+    source: PinnedFile | None = None
+    snapshot: PinnedFile | None = None
+    try:
+        source = PinnedFile.open(path, max_size=RELEASE_EVIDENCE_MAX_BYTES)
+        with tempfile.TemporaryDirectory(
+            prefix="inator-release-evidence-"
+        ) as temporary:
+            snapshot_root = Path(temporary)
+            os.chmod(snapshot_root, 0o700)
+            snapshot = _snapshot(source, directory=snapshot_root)
+            existing = _check_remote(
+                transport,
+                version=version,
+                source=snapshot,
+                expected=(snapshot.sha256, snapshot.size),
+                package=RELEASE_EVIDENCE_PACKAGE,
+            )
+            if preflight or existing:
+                return snapshot.sha256
+            response = transport.request(
+                "PUT",
+                _package_path(RELEASE_EVIDENCE_PACKAGE, version, RELEASE_EVIDENCE_NAME),
+                source=snapshot,
+            )
+            status = response.status
+            response.body.close()
+            snapshot.assert_unchanged()
+            if status not in {201, 409}:
+                raise PublishError(f"release evidence upload failed: HTTP {status}")
+            if not _check_remote(
+                transport,
+                version=version,
+                source=snapshot,
+                expected=(snapshot.sha256, snapshot.size),
+                package=RELEASE_EVIDENCE_PACKAGE,
+            ):
+                raise PublishError("published release evidence disappeared")
+            return snapshot.sha256
+    finally:
+        if snapshot is not None:
+            snapshot.close()
+        if source is not None:
+            source.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
@@ -429,18 +493,35 @@ def main() -> None:
         action="store_true",
         help="validate every remote filename without uploading missing files",
     )
+    parser.add_argument(
+        "--release-evidence",
+        action="store_true",
+        help="publish one release-evidence.json in the separate evidence package",
+    )
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     try:
-        digests = publish_files(
-            version=args.version,
-            files=args.files,
-            preflight=args.preflight,
-            transport=HttpsTransport(
-                username=os.environ.get("GITEA_PACKAGE_USER", ""),
-                password=os.environ.get("GITEA_PACKAGE_PASSWORD", ""),
-            ),
+        transport = HttpsTransport(
+            username=os.environ.get("GITEA_PACKAGE_USER", ""),
+            password=os.environ.get("GITEA_PACKAGE_PASSWORD", ""),
         )
+        if args.release_evidence:
+            if len(args.files) != 1:
+                raise PublishError("release evidence requires exactly one file")
+            digest = publish_release_evidence(
+                version=args.version,
+                path=args.files[0],
+                preflight=args.preflight,
+                transport=transport,
+            )
+            digests = {RELEASE_EVIDENCE_NAME: digest}
+        else:
+            digests = publish_files(
+                version=args.version,
+                files=args.files,
+                preflight=args.preflight,
+                transport=transport,
+            )
     except (OSError, PublishError) as exc:
         raise SystemExit(f"publish-signer-bundle: {exc}") from exc
     for name, digest in sorted(digests.items()):

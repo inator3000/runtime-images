@@ -14,6 +14,11 @@ PUBLISHER = ROOT / "scripts/publish_image.sh"
 SOURCE_ID = "sha256:" + ("a" * 64)
 MATERIAL_DIGEST = "sha256:" + ("3" * 64)
 RUNNER_EVIDENCE_DIGEST = "sha256:" + ("5" * 64)
+RELEASE_EVIDENCE_DIGEST = "sha256:" + ("7" * 64)
+RELEASE_EVIDENCE_URI = (
+    "https://gitea.misaka.ai/api/packages/inator3000/generic/"
+    f"release-evidence/python-3.14.6-r2.evidence-{'7' * 64}/release-evidence.json"
+)
 REVISION = "7" * 40
 REPOSITORY = "registry.example/inator/python-runtime"
 TAG = "3.14.6-r2"
@@ -36,6 +41,8 @@ class PublishImageTests(unittest.TestCase):
         self.trace = self.root / "trace"
         self.stage_digest = self._make_image("stage-invocation", RUNNER_EVIDENCE_DIGEST)
         self.retry_digest = self._make_image("prior-invocation", "sha256:" + ("6" * 64))
+        self.fake_attestation_config = self.root / "fake-attestation-config.json"
+        self.fake_attestation_config.write_text('{"forged":true}')
         self._write_executable(
             self.bin / "docker",
             """\
@@ -77,6 +84,20 @@ class PublishImageTests(unittest.TestCase):
             : "${output:?}"
             if [[ "${url}" == */blobs/* ]]; then
               digest="${url##*/}"
+              if [ "${digest}" = "${ATTESTATION_CONFIG_DIGEST}" ]; then
+                case "${ATTESTATION_CONFIG_MODE}" in
+                  missing)
+                    printf '{}' > "${output}"
+                    printf '404'
+                    exit 0
+                    ;;
+                  fake)
+                    cp "${FAKE_ATTESTATION_CONFIG}" "${output}"
+                    printf '200'
+                    exit 0
+                    ;;
+                esac
+              fi
               cp "${OBJECTS}/${digest#sha256:}.blob" "${output}"
               printf '200'
               exit 0
@@ -101,6 +122,15 @@ class PublishImageTests(unittest.TestCase):
                       exit 0
                     fi
                     digest="${STAGE_DIGEST}"
+                    ;;
+                  raced)
+                    if [ ! -f "${PROMOTED}" ]; then
+                      : > "${headers}"
+                      printf '{}' > "${output}"
+                      printf '404'
+                      exit 0
+                    fi
+                    digest="${RETRY_DIGEST}"
                     ;;
                   existing) digest="${RETRY_DIGEST}" ;;
                   *) echo "unexpected registry mode" >&2; exit 2 ;;
@@ -151,6 +181,9 @@ class PublishImageTests(unittest.TestCase):
             "STAGE_DIGEST": self.stage_digest,
             "RETRY_DIGEST": self.retry_digest,
             "FINAL_TAG": TAG,
+            "ATTESTATION_CONFIG_DIGEST": self.attestation_config_digest,
+            "ATTESTATION_CONFIG_MODE": "valid",
+            "FAKE_ATTESTATION_CONFIG": str(self.fake_attestation_config),
         }
 
     def tearDown(self) -> None:
@@ -196,7 +229,13 @@ class PublishImageTests(unittest.TestCase):
                     "digest": config_digest,
                     "size": len(config),
                 },
-                "layers": [{"digest": "sha256:" + ("4" * 64), "size": 10}],
+                "layers": [
+                    {
+                        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                        "digest": "sha256:" + ("4" * 64),
+                        "size": 10,
+                    }
+                ],
             }
         )
         runnable_digest = self._store(
@@ -242,6 +281,12 @@ class PublishImageTests(unittest.TestCase):
                                     "build-arg:RELEASE_RUNNER_EVIDENCE_SHA256": (
                                         runner_evidence_digest
                                     ),
+                                    "build-arg:RELEASE_AUTHORITY_EVIDENCE_SHA256": (
+                                        RELEASE_EVIDENCE_DIGEST
+                                    ),
+                                    "build-arg:RELEASE_AUTHORITY_EVIDENCE_URI": (
+                                        RELEASE_EVIDENCE_URI
+                                    ),
                                     "build-arg:RUNTIME_VERSION": TAG,
                                     "target": "runtime",
                                 },
@@ -268,10 +313,19 @@ class PublishImageTests(unittest.TestCase):
         )
         sbom_digest = self._store(sbom)
         provenance_digest = self._store(provenance)
+        attestation_config = compact({})
+        attestation_config_digest = self._store(attestation_config)
+        self.attestation_config_digest = attestation_config_digest
         attestation = compact(
             {
                 "schemaVersion": 2,
                 "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "artifactType": ("application/vnd.docker.attestation.manifest.v1+json"),
+                "config": {
+                    "mediaType": "application/vnd.oci.empty.v1+json",
+                    "digest": attestation_config_digest,
+                    "size": len(attestation_config),
+                },
                 "layers": [
                     {
                         "mediaType": "application/vnd.in-toto+json",
@@ -292,6 +346,11 @@ class PublishImageTests(unittest.TestCase):
                         },
                     },
                 ],
+                "subject": {
+                    "digest": runnable_digest,
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "size": len(runnable),
+                },
             }
         )
         attestation_digest = self._store(
@@ -324,7 +383,12 @@ class PublishImageTests(unittest.TestCase):
         return self._store(root, "application/vnd.oci.image.index.v1+json")
 
     def run_publisher(
-        self, *, mode: str, source: str = "python-runtime:candidate", registry_mode: str
+        self,
+        *,
+        mode: str,
+        source: str = "python-runtime:candidate",
+        registry_mode: str,
+        attestation_config_mode: str = "valid",
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
@@ -341,8 +405,14 @@ class PublishImageTests(unittest.TestCase):
                 "RUNTIME_VERSION",
                 MATERIAL_DIGEST,
                 RUNNER_EVIDENCE_DIGEST,
+                RELEASE_EVIDENCE_DIGEST,
+                RELEASE_EVIDENCE_URI,
             ],
-            env={**self.env, "REGISTRY_MODE": registry_mode},
+            env={
+                **self.env,
+                "REGISTRY_MODE": registry_mode,
+                "ATTESTATION_CONFIG_MODE": attestation_config_mode,
+            },
             check=False,
             text=True,
             capture_output=True,
@@ -361,14 +431,14 @@ class PublishImageTests(unittest.TestCase):
         self.assertIn("docker push", trace)
         self.assertIn("/blobs/sha256:", trace)
 
-    def test_retry_reuses_a_different_index_with_the_same_runnable_image(self) -> None:
+    def test_retry_keeps_the_attempt_digest_when_a_discovery_tag_exists(self) -> None:
         result = self.run_publisher(
             mode="promote",
             source=f"{REPOSITORY}@{self.stage_digest}",
             registry_mode="existing",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), f"{REPOSITORY}@{self.retry_digest}")
+        self.assertEqual(result.stdout.strip(), f"{REPOSITORY}@{self.stage_digest}")
         self.assertNotIn("--request PUT", self.trace.read_text())
 
     def test_missing_final_is_promoted_by_copying_the_verified_index(self) -> None:
@@ -380,6 +450,33 @@ class PublishImageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f"{REPOSITORY}@{self.stage_digest}")
         self.assertIn("--request PUT", self.trace.read_text())
+
+    def test_fresh_create_rejects_a_concurrently_replaced_final_tag(self) -> None:
+        result = self.run_publisher(
+            mode="promote",
+            source=f"{REPOSITORY}@{self.stage_digest}",
+            registry_mode="raced",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exact staged digest", result.stderr)
+
+    def test_missing_attestation_config_fails_closed(self) -> None:
+        result = self.run_publisher(
+            mode="stage",
+            registry_mode="missing",
+            attestation_config_mode="missing",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("registry blob fetch failed closed", result.stderr)
+
+    def test_forged_attestation_config_fails_closed(self) -> None:
+        result = self.run_publisher(
+            mode="stage",
+            registry_mode="missing",
+            attestation_config_mode="fake",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("registry blob does not match its digest", result.stderr)
 
 
 if __name__ == "__main__":

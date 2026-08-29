@@ -5,19 +5,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "security/attestation-target.json"
 EXACT_IMAGE = re.compile(
     r"^(?P<repository>[a-z0-9][a-z0-9.:/_-]*)@"
     r"(?P<digest>sha256:[0-9a-f]{64})$"
-)
-IMMUTABLE_TAG = re.compile(
-    r"^(?P<repository>[a-z0-9][a-z0-9.:/_-]*):"
-    r"(?P<tag>[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*)$"
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -27,7 +22,6 @@ def load() -> dict[str, object]:
     if set(document) != {
         "schemaVersion",
         "image",
-        "tag",
         "predicate",
         "predicateSha256",
     }:
@@ -35,18 +29,11 @@ def load() -> dict[str, object]:
     if document["schemaVersion"] != 1:
         raise SystemExit("attestation target schemaVersion must be 1")
     image = str(document["image"])
-    tag = str(document["tag"])
     image_match = EXACT_IMAGE.fullmatch(image)
-    tag_match = IMMUTABLE_TAG.fullmatch(tag)
     if image_match is None:
         raise SystemExit("attestation target image must be digest-pinned")
-    if tag_match is None:
-        raise SystemExit("attestation target tag must be immutable")
     repository = "gitea.misaka.ai/inator3000/python-runtime"
-    if (
-        image_match.group("repository") != repository
-        or tag_match.group("repository") != repository
-    ):
+    if image_match.group("repository") != repository:
         raise SystemExit("attestation target must use the trusted runtime repository")
     predicate = str(document["predicate"])
     if predicate != "security/openvex.json":
@@ -70,7 +57,6 @@ def main() -> None:
         return
     values = {
         "ATTESTATION_IMAGE": str(document["image"]),
-        "ATTESTATION_TAG": str(document["tag"]),
         "ATTESTATION_PREDICATE": str(document["predicate"]),
         "ATTESTATION_PREDICATE_SHA256": str(document["predicateSha256"]),
     }
