@@ -8,7 +8,6 @@ import json
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "versions.json"
 SHA256_IMAGE = re.compile(r"^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$")
@@ -17,13 +16,13 @@ PACKAGE_VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}$")
 DEBIAN_VERSION = re.compile(r"^[0-9][A-Za-z0-9.+:~_-]*$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+HTTPS_URL = re.compile(r"^https://[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$")
 NPM_REGISTRY = "https://registry.npmjs.org"
 NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
 GITEA_AGENT_KIT_FILES = (
-    "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/"
-    "inator-agent-kit/"
+    "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/"
 )
 
 
@@ -77,6 +76,7 @@ def load() -> dict[str, object]:
     node = document.get("node")
     ci_kit = document.get("ciKit")
     cosign = document.get("cosign")
+    syft = document.get("syft")
     grype = document.get("grype")
     signer = document.get("signer")
     if (
@@ -91,11 +91,12 @@ def load() -> dict[str, object]:
     if (
         not isinstance(ci_kit, dict)
         or not isinstance(cosign, dict)
+        or not isinstance(syft, dict)
         or not isinstance(grype, dict)
         or not isinstance(signer, dict)
     ):
         raise SystemExit(
-            "versions.json must define ciKit, cosign, grype, and signer objects"
+            "versions.json must define ciKit, cosign, syft, grype, and signer objects"
         )
     if not SEMVER.fullmatch(str(python.get("version", ""))):
         raise SystemExit("python.version must be an exact semantic version")
@@ -113,9 +114,7 @@ def load() -> dict[str, object]:
     if not SEMVER.fullmatch(str(node.get("version", ""))):
         raise SystemExit("node.version must be an exact semantic version")
     if not SEMVER.fullmatch(str(node.get("upstreamNpmVersion", ""))):
-        raise SystemExit(
-            "node.upstreamNpmVersion must be an exact semantic version"
-        )
+        raise SystemExit("node.upstreamNpmVersion must be an exact semantic version")
     if not SEMVER.fullmatch(str(node.get("opensslVersion", ""))):
         raise SystemExit("node.opensslVersion must be an exact semantic version")
     if not SHA256.fullmatch(str(node.get("caBundleSha256", ""))):
@@ -138,9 +137,7 @@ def load() -> dict[str, object]:
     for package in NPM_OVERRIDES:
         _validate_npm_artifact(package, overrides[package])
     bundled = node_builder.get("verifiedBundledDependencies")
-    if not isinstance(bundled, dict) or set(bundled) != set(
-        NPM_VERIFIED_BUNDLED
-    ):
+    if not isinstance(bundled, dict) or set(bundled) != set(NPM_VERIFIED_BUNDLED):
         raise SystemExit(
             "node.builder.verifiedBundledDependencies must define exactly "
             "sigstore and picomatch"
@@ -153,10 +150,9 @@ def load() -> dict[str, object]:
     if not COMMIT.fullmatch(str(ci_kit.get("revision", ""))):
         raise SystemExit("ciKit.revision must be a full commit SHA")
     cosign_image = str(cosign.get("image", ""))
-    if (
-        not cosign_image.startswith("gcr.io/projectsigstore/cosign:v")
-        or not SHA256_IMAGE.fullmatch(cosign_image)
-    ):
+    if not cosign_image.startswith(
+        "gcr.io/projectsigstore/cosign:v"
+    ) or not SHA256_IMAGE.fullmatch(cosign_image):
         raise SystemExit("cosign.image must pin the official image by digest")
     if not SHA256.fullmatch(str(cosign.get("publicKeySha256", ""))):
         raise SystemExit("cosign.publicKeySha256 must be a full lowercase digest")
@@ -165,11 +161,49 @@ def load() -> dict[str, object]:
     ).hexdigest()
     if public_key_hash != cosign["publicKeySha256"]:
         raise SystemExit("cosign public key does not match its pinned digest")
-    grype_image = str(grype.get("image", ""))
-    if not grype_image.startswith("anchore/grype@sha256:") or not SHA256_IMAGE.fullmatch(
-        grype_image
+    syft_image = str(syft.get("image", ""))
+    if (
+        set(syft) != {"image"}
+        or not syft_image.startswith("anchore/syft:v")
+        or not SHA256_IMAGE.fullmatch(syft_image)
     ):
+        raise SystemExit("syft.image must pin the versioned official image by digest")
+    grype_image = str(grype.get("image", ""))
+    if not re.fullmatch(
+        r"anchore/grype:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
+        grype_image,
+    ) or not SHA256_IMAGE.fullmatch(grype_image):
         raise SystemExit("grype.image must pin the official scanner by digest")
+    if set(grype) != {"image", "database"}:
+        raise SystemExit("grype must define exactly image and database")
+    grype_database = grype.get("database")
+    if not isinstance(grype_database, dict) or set(grype_database) != {
+        "schemaVersion",
+        "built",
+        "url",
+        "sha256",
+    }:
+        raise SystemExit(
+            "grype.database must define schemaVersion, built, url, and sha256"
+        )
+    if not re.fullmatch(
+        r"v6\.[0-9]+\.[0-9]+", str(grype_database.get("schemaVersion", ""))
+    ):
+        raise SystemExit("grype.database.schemaVersion must be exact")
+    if not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z",
+        str(grype_database.get("built", "")),
+    ):
+        raise SystemExit("grype.database.built must be an exact UTC timestamp")
+    grype_database_url = str(grype_database.get("url", ""))
+    if (
+        not HTTPS_URL.fullmatch(grype_database_url)
+        or not grype_database_url.startswith("https://grype.anchore.io/databases/v6/")
+        or not grype_database_url.endswith(".tar.zst")
+    ):
+        raise SystemExit("grype.database.url must pin an official v6 archive")
+    if not SHA256.fullmatch(str(grype_database.get("sha256", ""))):
+        raise SystemExit("grype.database.sha256 must be a full lowercase digest")
     if set(signer) != {"revision", "agentKit", "cryptography", "cffi", "pycparser"}:
         raise SystemExit("signer manifest fields do not match schema 4")
     signer_revision = signer.get("revision")
@@ -198,9 +232,7 @@ def load() -> dict[str, object]:
             "signer.agentKit.artifact must be the exact inator3000 registry wheel"
         )
     if not SHA256.fullmatch(str(agent_kit.get("sha256", ""))):
-        raise SystemExit(
-            "signer.agentKit.sha256 must be a full lowercase digest"
-        )
+        raise SystemExit("signer.agentKit.sha256 must be a full lowercase digest")
     for package in ("cryptography", "cffi", "pycparser"):
         _validate_python_artifact(package, signer.get(package))
     return document
@@ -213,6 +245,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     node = document["node"]
     ci_kit = document["ciKit"]
     cosign = document["cosign"]
+    syft = document["syft"]
     grype = document["grype"]
     signer = document["signer"]
     assert isinstance(python, dict)
@@ -221,6 +254,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(node, dict)
     assert isinstance(ci_kit, dict)
     assert isinstance(cosign, dict)
+    assert isinstance(syft, dict)
     assert isinstance(grype, dict)
     assert isinstance(signer, dict)
     python_version = str(python["version"])
@@ -254,6 +288,8 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(cffi, dict)
     assert isinstance(pycparser, dict)
     signer_revision = str(signer["revision"])
+    grype_database = grype["database"]
+    assert isinstance(grype_database, dict)
     evidence_sha256 = hashlib.sha256(
         (ROOT / "security/evidence.json").read_bytes()
     ).hexdigest()
@@ -284,24 +320,16 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "NPM_OVERRIDE_TAR_VERSION": str(tar_override["version"]),
         "NPM_OVERRIDE_TAR_ARTIFACT": str(tar_override["artifact"]),
         "NPM_OVERRIDE_TAR_SHA256": str(tar_override["sha256"]),
-        "NPM_OVERRIDE_IP_ADDRESS_VERSION": str(
-            ip_address_override["version"]
-        ),
-        "NPM_OVERRIDE_IP_ADDRESS_ARTIFACT": str(
-            ip_address_override["artifact"]
-        ),
-        "NPM_OVERRIDE_IP_ADDRESS_SHA256": str(
-            ip_address_override["sha256"]
-        ),
+        "NPM_OVERRIDE_IP_ADDRESS_VERSION": str(ip_address_override["version"]),
+        "NPM_OVERRIDE_IP_ADDRESS_ARTIFACT": str(ip_address_override["artifact"]),
+        "NPM_OVERRIDE_IP_ADDRESS_SHA256": str(ip_address_override["sha256"]),
         "NPM_OVERRIDE_BRACE_EXPANSION_VERSION": str(
             brace_expansion_override["version"]
         ),
         "NPM_OVERRIDE_BRACE_EXPANSION_ARTIFACT": str(
             brace_expansion_override["artifact"]
         ),
-        "NPM_OVERRIDE_BRACE_EXPANSION_SHA256": str(
-            brace_expansion_override["sha256"]
-        ),
+        "NPM_OVERRIDE_BRACE_EXPANSION_SHA256": str(brace_expansion_override["sha256"]),
         "NPM_BUNDLED_SIGSTORE_VERSION": str(bundled["sigstore"]),
         "NPM_BUNDLED_PICOMATCH_VERSION": str(bundled["picomatch"]),
         "NODE_OPENSSL_VERSION": str(node["opensslVersion"]),
@@ -310,25 +338,24 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "NODE_SECURITY_EVIDENCE_SHA256": node_evidence_sha256,
         "NODE_RELEASE_TAG": f"node-{node_version}-r{node_revision}",
         "NODE_RUNTIME_VERSION": f"{node_version}-r{node_revision}",
-        "NODE_BUILDER_VERSION": (
-            f"{node_version}-npm{npm_version}-r{node_revision}"
-        ),
+        "NODE_BUILDER_VERSION": (f"{node_version}-npm{npm_version}-r{node_revision}"),
         "NODE_RUNTIME_TAG": f"{node_version}-r{node_revision}",
-        "NODE_BUILDER_TAG": (
-            f"{node_version}-npm{npm_version}-r{node_revision}"
-        ),
+        "NODE_BUILDER_TAG": (f"{node_version}-npm{npm_version}-r{node_revision}"),
         "PYTHON_NODE_RUNTIME_VERSION": (
-            f"python{python_version}-r{revision}-"
-            f"node{node_version}-r{node_revision}"
+            f"python{python_version}-r{revision}-node{node_version}-r{node_revision}"
         ),
         "PYTHON_NODE_RUNTIME_TAG": (
-            f"python{python_version}-r{revision}-"
-            f"node{node_version}-r{node_revision}"
+            f"python{python_version}-r{revision}-node{node_version}-r{node_revision}"
         ),
         "CI_KIT_REVISION": str(ci_kit["revision"]),
         "COSIGN_IMAGE": str(cosign["image"]),
         "COSIGN_PUBLIC_KEY_SHA256": str(cosign["publicKeySha256"]),
+        "SYFT_IMAGE": str(syft["image"]),
         "GRYPE_IMAGE": str(grype["image"]),
+        "GRYPE_DB_SCHEMA": str(grype_database["schemaVersion"]),
+        "GRYPE_DB_BUILT": str(grype_database["built"]),
+        "GRYPE_DB_URL": str(grype_database["url"]),
+        "GRYPE_DB_SHA256": str(grype_database["sha256"]),
         "SIGNER_REVISION": signer_revision,
         "SIGNER_VERSION": f"{python_version}-agent-kit{agent_kit['version']}-r{signer_revision}",
         "SIGNER_RELEASE_TAG": f"signer-{python_version}-r{signer_revision}",

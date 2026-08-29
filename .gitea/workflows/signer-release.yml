@@ -1,0 +1,426 @@
+name: Publish hermetic signer runtime
+
+on:
+  push:
+    tags:
+      - "signer-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signer-release-${{ gitea.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signer-release:
+    name: signer-release-ready
+    runs-on: inator-release
+    timeout-minutes: 90
+    steps:
+      - name: Require a fresh one-shot release runner
+        shell: bash
+        env:
+          EVENT_NAME: ${{ gitea.event_name }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_REPOSITORY: ${{ gitea.repository }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = push
+          test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
+          [[ "${RELEASE_REF}" =~ ^refs/tags/signer-[A-Za-z0-9._+-]+$ ]]
+          [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "${INATOR_RELEASE_DISPOSABLE:-}" = 1
+          [[ "${INATOR_RELEASE_INSTANCE_ID:-}" =~ ^[A-Za-z0-9._:-]{8,128}$ ]]
+          [[ "${INATOR_RELEASE_BASE_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          boot_id="$(cat /proc/sys/kernel/random/boot_id)"
+          test "${boot_id}" = "${INATOR_RELEASE_BOOT_ID:-}"
+          test -S /var/run/docker.sock
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+          test -z "$(docker images -q)"
+          test -z "$(docker buildx du 2>/dev/null | awk 'NR > 1 && $0 !~ /0B/ { print }')"
+          release_root="$(mktemp -d "${RUNNER_TEMP:?}/signer-release.XXXXXX")"
+          chmod 700 "${release_root}"
+          printf 'RELEASE_ROOT=%s\n' "${release_root}" >> "${GITHUB_ENV}"
+          {
+            printf 'instance_id=%s\n' "${INATOR_RELEASE_INSTANCE_ID}"
+            printf 'boot_id=%s\n' "${boot_id}"
+            printf 'base_image=%s\n' "${INATOR_RELEASE_BASE_IMAGE}"
+            printf 'repository=%s\n' "${RELEASE_REPOSITORY}"
+            printf 'ref=%s\n' "${RELEASE_REF}"
+            printf 'revision=%s\n' "${RELEASE_SHA}"
+            docker version
+            docker info
+          } > "${release_root}/runner-evidence.txt"
+          chmod 444 "${release_root}/runner-evidence.txt"
+
+      - name: Check out exact protected tag and pinned ci-kit
+        shell: bash
+        env:
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.SIGNER_SOURCE_READ_USER }}
+          SOURCE_PASSWORD: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
+          case "${SOURCE_USER}${SOURCE_PASSWORD}" in
+            *$'\n'*|*$'\r'*) exit 1 ;;
+          esac
+          source_root="${RELEASE_ROOT}/source"
+          askpass="${RELEASE_ROOT}/source-askpass"
+          install -m 700 /dev/null "${askpass}"
+          cat > "${askpass}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "${GIT_AUTH_USER:?}" ;;
+            *) printf '%s\n' "${GIT_AUTH_PASSWORD:?}" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="${askpass}"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_AUTH_USER="${SOURCE_USER}"
+          export GIT_AUTH_PASSWORD="${SOURCE_PASSWORD}"
+          unset SOURCE_USER SOURCE_PASSWORD
+          git init --initial-branch main "${source_root}"
+          git -C "${source_root}" remote add origin \
+            https://gitea.misaka.ai/inator3000/runtime-images.git
+          git -C "${source_root}" fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+${RELEASE_REF}:${RELEASE_REF}"
+          tag_commit="$(git -C "${source_root}" rev-parse "${RELEASE_REF}^{commit}")"
+          main_commit="$(git -C "${source_root}" rev-parse refs/remotes/origin/main)"
+          test "${tag_commit}" = "${RELEASE_SHA}"
+          test "${main_commit}" = "${RELEASE_SHA}"
+          git -C "${source_root}" checkout --detach "${RELEASE_SHA}"
+          test -z "$(git -C "${source_root}" status --porcelain=v1 --untracked-files=all)"
+          ci_kit_revision="$(
+            python3 - "${source_root}/versions.json" <<'PY'
+          import json
+          import re
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              revision = json.load(source).get("ciKit", {}).get("revision", "")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision):
+              raise SystemExit("ciKit.revision must be a full commit SHA")
+          print(revision)
+          PY
+          )"
+          mkdir -p "${source_root}/.ci/ci-kit"
+          git -C "${source_root}/.ci/ci-kit" init --initial-branch main
+          git -C "${source_root}/.ci/ci-kit" remote add origin \
+            https://gitea.misaka.ai/inator3000/ci-kit.git
+          git -C "${source_root}/.ci/ci-kit" fetch --no-tags origin \
+            "${ci_kit_revision}"
+          git -C "${source_root}/.ci/ci-kit" checkout --detach \
+            "${ci_kit_revision}"
+          unset GIT_AUTH_USER GIT_AUTH_PASSWORD GIT_ASKPASS
+          rm -f -- "${askpass}"
+          printf 'SOURCE_ROOT=%s\n' "${source_root}" >> "${GITHUB_ENV}"
+
+      - name: Verify live branch authority and exact release tag
+        shell: bash
+        env:
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          python3 scripts/manifest.py json >/dev/null
+          python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          expected_tag="$(python3 scripts/manifest.py signer-release-tag)"
+          test "${RELEASE_REF}" = "refs/tags/${expected_tag}"
+          python3 scripts/verify_signer_release_authority.py \
+            --revision "${RELEASE_SHA}" \
+            --output "${RELEASE_ROOT}/authority.json"
+
+      - name: Validate exact source without release credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          python3 -m unittest discover -s tests -v
+          python3 -m compileall -q patches scripts tests
+          bash -n \
+            scripts/run_signer_bundle_tool.sh \
+            scripts/scan_signer_bundle.sh
+
+      - name: Fetch exact hash-verified signer wheels with read-only credentials
+        shell: bash
+        env:
+          GITEA_PACKAGE_USER: ${{ secrets.SIGNER_PACKAGE_READ_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.SIGNER_PACKAGE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          wheels="${RELEASE_ROOT}/wheels"
+          mkdir -m 700 "${wheels}"
+          python3 scripts/prepare_signer_wheels.py --output "${wheels}"
+          printf 'SIGNER_WHEELS=%s\n' "${wheels}" >> "${GITHUB_ENV}"
+
+      - name: Build the hermetic signer image twice without shared build cache
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          build_signer() {
+            local image="${1:?image tag is required}"
+            docker build \
+              --pull \
+              --no-cache \
+              --target signer-runtime \
+              --provenance=mode=max \
+              --sbom=true \
+              --build-context "signer_wheels=${SIGNER_WHEELS}" \
+              --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
+              --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
+              --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+              --build-arg "UV_VERSION=${UV_VERSION}" \
+              --build-arg "UV_SHA256=${UV_SHA256}" \
+              --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
+              --build-arg "SIGNER_VERSION=${SIGNER_VERSION}" \
+              --build-arg "SIGNER_AGENT_KIT_VERSION=${SIGNER_AGENT_KIT_VERSION}" \
+              --build-arg "SIGNER_AGENT_KIT_REVISION=${SIGNER_AGENT_KIT_REVISION}" \
+              --build-arg "SIGNER_AGENT_KIT_SHA256=${SIGNER_AGENT_KIT_SHA256}" \
+              --build-arg "SIGNER_CRYPTOGRAPHY_VERSION=${SIGNER_CRYPTOGRAPHY_VERSION}" \
+              --build-arg "SIGNER_CRYPTOGRAPHY_SHA256=${SIGNER_CRYPTOGRAPHY_SHA256}" \
+              --build-arg "SIGNER_CFFI_VERSION=${SIGNER_CFFI_VERSION}" \
+              --build-arg "SIGNER_CFFI_SHA256=${SIGNER_CFFI_SHA256}" \
+              --build-arg "SIGNER_PYCPARSER_VERSION=${SIGNER_PYCPARSER_VERSION}" \
+              --build-arg "SIGNER_PYCPARSER_SHA256=${SIGNER_PYCPARSER_SHA256}" \
+              --tag "${image}" \
+              .
+            scripts/verify_signer_image.sh "${image}" "${RELEASE_SHA}"
+          }
+          first_image="signer-runtime:first-${RELEASE_SHA}"
+          second_image="signer-runtime:second-${RELEASE_SHA}"
+          build_signer "${first_image}"
+          docker builder prune --all --force >/dev/null
+          build_signer "${second_image}"
+          rm -rf -- "${SIGNER_WHEELS}"
+          first_image_id="$(docker image inspect --format '{{.Id}}' "${first_image}")"
+          second_image_id="$(docker image inspect --format '{{.Id}}' "${second_image}")"
+          [[ "${first_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "${second_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'SIGNER_IMAGE_ID=%s\n' "${first_image_id}" >> "${GITHUB_ENV}"
+          printf 'SIGNER_SECOND_IMAGE_ID=%s\n' "${second_image_id}" >> "${GITHUB_ENV}"
+
+      - name: Reproduce, scan, and freeze the standalone bundle
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          bundle_root="${RELEASE_ROOT}/bundle"
+          mkdir -m 700 "${bundle_root}"
+          first="signer-a-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          second="signer-b-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup_containers() {
+            docker rm -f "${first}" "${second}" >/dev/null 2>&1 || true
+          }
+          trap cleanup_containers EXIT INT TERM
+          docker create --name "${first}" "${SIGNER_IMAGE_ID}" >/dev/null
+          docker create --name "${second}" "${SIGNER_SECOND_IMAGE_ID}" >/dev/null
+          docker export --output "${bundle_root}/rootfs-a.tar" "${first}"
+          docker export --output "${bundle_root}/rootfs-b.tar" "${second}"
+          for suffix in a b; do
+            scripts/run_signer_bundle_tool.sh \
+              "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${bundle_root}" \
+              build \
+              --source "/bundle/rootfs-${suffix}.tar" \
+              --artifact "/bundle/inator-signer-rootfs-${suffix}.tar.gz" \
+              --sbom "/bundle/internal-rootfs-inventory-${suffix}.spdx.json" \
+              --source-revision "${RELEASE_SHA}" \
+              --signer-version "${SIGNER_VERSION}" \
+              --agent-kit-revision "${SIGNER_AGENT_KIT_REVISION}" >/dev/null
+          done
+          cmp --silent \
+            "${bundle_root}/inator-signer-rootfs-a.tar.gz" \
+            "${bundle_root}/inator-signer-rootfs-b.tar.gz"
+          cmp --silent \
+            "${bundle_root}/internal-rootfs-inventory-a.spdx.json" \
+            "${bundle_root}/internal-rootfs-inventory-b.spdx.json"
+          mv "${bundle_root}/inator-signer-rootfs-a.tar.gz" \
+            "${bundle_root}/inator-signer-rootfs.tar.gz"
+          rm -f -- \
+            "${bundle_root}/inator-signer-rootfs-b.tar.gz" \
+            "${bundle_root}/internal-rootfs-inventory-a.spdx.json" \
+            "${bundle_root}/internal-rootfs-inventory-b.spdx.json" \
+            "${bundle_root}/rootfs-a.tar" \
+            "${bundle_root}/rootfs-b.tar"
+          cleanup_containers
+          trap - EXIT INT TERM
+          docker save --output "${bundle_root}/signer-image.tar" "${SIGNER_IMAGE_ID}"
+          SIGNER_TOOL_IMAGE="${SIGNER_IMAGE_ID}" \
+          SIGNER_SOURCE_ROOT="${SOURCE_ROOT}" \
+            scripts/scan_signer_bundle.sh \
+              "${bundle_root}" \
+              signer-image.tar \
+              inator-signer-rootfs.spdx.json \
+              inator-signer-rootfs.grype.json \
+              "${SYFT_IMAGE}" \
+              "${GRYPE_IMAGE}" \
+              "${GRYPE_DB_URL}" \
+              "${GRYPE_DB_SHA256}" \
+              "${GRYPE_DB_BUILT}" \
+              "${GRYPE_DB_SCHEMA}" \
+              "${RELEASE_SHA}" \
+              "${SIGNER_VERSION}"
+          rm -f -- "${bundle_root}/signer-image.tar"
+          scripts/run_signer_bundle_tool.sh \
+            "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${bundle_root}" \
+            attest \
+            --artifact /bundle/inator-signer-rootfs.tar.gz \
+            --sbom /bundle/inator-signer-rootfs.spdx.json \
+            --scan /bundle/inator-signer-rootfs.grype.json \
+            --metadata /bundle/inator-signer-rootfs.release.json \
+            --provenance /bundle/inator-signer-rootfs.intoto.json \
+            --checksums /bundle/SHA256SUMS \
+            --versions /source/versions.json
+          scripts/run_signer_bundle_tool.sh \
+            "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${bundle_root}" \
+            verify --artifact /bundle/inator-signer-rootfs.tar.gz >/dev/null
+          unexpected_node="$(
+            find "${bundle_root}" -mindepth 1 -maxdepth 1 ! -type f -print -quit
+          )"
+          test -z "${unexpected_node}"
+          find "${bundle_root}" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort \
+            > "${RELEASE_ROOT}/actual-files"
+          cat > "${RELEASE_ROOT}/expected-files" <<'EOF'
+          SHA256SUMS
+          inator-signer-rootfs.grype.json
+          inator-signer-rootfs.intoto.json
+          inator-signer-rootfs.release.json
+          inator-signer-rootfs.spdx.json
+          inator-signer-rootfs.tar.gz
+          EOF
+          diff -u "${RELEASE_ROOT}/expected-files" "${RELEASE_ROOT}/actual-files"
+          chmod 444 "${bundle_root}"/*
+          chmod 555 "${bundle_root}"
+          sha256sum "${bundle_root}"/* > "${RELEASE_ROOT}/frozen-digests.txt"
+          printf 'SIGNER_BUNDLE_ROOT=%s\n' "${bundle_root}" >> "${GITHUB_ENV}"
+
+      - name: Reverify release authority immediately before publication
+        shell: bash
+        env:
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.SIGNER_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ gitea.sha }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          python3 scripts/verify_signer_release_authority.py \
+            --revision "${RELEASE_SHA}" \
+            --output "${RELEASE_ROOT}/authority-final.json"
+          python3 - \
+            "${RELEASE_ROOT}/authority.json" \
+            "${RELEASE_ROOT}/authority-final.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              initial = json.load(source)
+          with open(sys.argv[2], encoding="utf-8") as source:
+              final = json.load(source)
+          stable = (
+              "branch_response_sha256",
+              "context",
+              "protection_response_sha256",
+              "repository",
+              "revision",
+              "schema",
+              "status_id",
+          )
+          if any(initial.get(field) != final.get(field) for field in stable):
+              raise SystemExit("release authority changed before publication")
+          PY
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Publish the immutable signer image
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.SIGNER_REGISTRY_WRITE_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.SIGNER_REGISTRY_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+          scripts/publish_image.sh \
+            "${SIGNER_IMAGE_ID}" \
+            gitea.misaka.ai/inator3000/signer-runtime \
+            "${SIGNER_TAG}" \
+            "${SOURCE_ROOT}/.ci/ci-kit" \
+            preflight >/dev/null
+          signer_ref="$(
+            scripts/publish_image.sh \
+              "${SIGNER_IMAGE_ID}" \
+              gitea.misaka.ai/inator3000/signer-runtime \
+              "${SIGNER_TAG}" \
+              "${SOURCE_ROOT}/.ci/ci-kit"
+          )"
+          printf 'PUBLISHED_SIGNER_REF=%s\n' "${signer_ref}" >> "${GITHUB_ENV}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Publish and reread the immutable six-file bundle
+        shell: bash
+        env:
+          GITEA_PACKAGE_USER: ${{ secrets.SIGNER_BUNDLE_WRITE_USER }}
+          GITEA_PACKAGE_PASSWORD: ${{ secrets.SIGNER_BUNDLE_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "${SOURCE_ROOT}"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+          python3 scripts/publish_signer_bundle.py \
+            --version "${SIGNER_VERSION}" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.spdx.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.grype.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.intoto.json" \
+            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.release.json" \
+            "${SIGNER_BUNDLE_ROOT}/SHA256SUMS" \
+            > "${RELEASE_ROOT}/remote-bundle-digests.txt"
+          sha256sum -c "${RELEASE_ROOT}/frozen-digests.txt"
+
+      - name: Record the immutable release result
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle_sha="$(
+            sha256sum "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
+              | awk '{ print $1 }'
+          )"
+          evidence_sha="$(
+            sha256sum "${SIGNER_BUNDLE_ROOT}/SHA256SUMS" \
+              | awk '{ print $1 }'
+          )"
+          {
+            echo "## Immutable signer runtime"
+            echo
+            echo "\`SIGNER_RUNTIME_IMAGE=${PUBLISHED_SIGNER_REF}\`"
+            echo
+            echo "\`SIGNER_BUNDLE_VERSION=${SIGNER_VERSION}\`"
+            echo
+            echo "\`SIGNER_BUNDLE_SHA256=${bundle_sha}\`"
+            echo
+            echo "\`SIGNER_EVIDENCE_SHA256=${evidence_sha}\`"
+            echo
+            echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Scrub the disposable runner workspace
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f $(docker ps -aq) >/dev/null 2>&1 || true
+          if [ -n "${RELEASE_ROOT:-}" ]; then
+            case "${RELEASE_ROOT}" in
+              "${RUNNER_TEMP:?}"/signer-release.*) rm -rf -- "${RELEASE_ROOT}" ;;
+              *) echo "refusing to remove unexpected release root" >&2; exit 1 ;;
+            esac
+          fi
+          echo "Runner controller must now destroy instance ${INATOR_RELEASE_INSTANCE_ID:?}"

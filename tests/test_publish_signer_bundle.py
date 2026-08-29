@@ -9,8 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import scripts.publish_signer_bundle as publisher
-from scripts.publish_signer_bundle import PublishError, PinnedFile, Response
-
+from scripts.publish_signer_bundle import PinnedFile, PublishError, Response
 
 BUNDLE_BYTES = {
     publisher.ROOTFS_NAME: b"immutable-rootfs",
@@ -69,8 +68,7 @@ class FakeTransport:
 
 def remote_payloads(transport: FakeTransport) -> dict[str, bytes]:
     return {
-        path.rsplit("/", 1)[-1]: payload
-        for path, payload in transport.files.items()
+        path.rsplit("/", 1)[-1]: payload for path, payload in transport.files.items()
     }
 
 
@@ -201,13 +199,15 @@ class PublishSignerBundleTests(unittest.TestCase):
             ):
                 paths = make_bundle(Path(temporary))
                 transport = FakeTransport()
-                with mock.patch.object(
-                    publisher, constant, len(BUNDLE_BYTES[filename]) - 1
+                with (
+                    mock.patch.object(
+                        publisher, constant, len(BUNDLE_BYTES[filename]) - 1
+                    ),
+                    self.assertRaisesRegex(PublishError, "exceeds size limit"),
                 ):
-                    with self.assertRaisesRegex(PublishError, "exceeds size limit"):
-                        publisher.publish_files(
-                            version="1.0.0", files=paths, transport=transport
-                        )
+                    publisher.publish_files(
+                        version="1.0.0", files=paths, transport=transport
+                    )
                 self.assertEqual(transport.request_calls, 0)
 
     def test_aggregate_limit_is_enforced_before_snapshot_or_remote_access(self) -> None:
@@ -215,11 +215,13 @@ class PublishSignerBundleTests(unittest.TestCase):
             paths = make_bundle(Path(temporary))
             transport = FakeTransport()
             aggregate = sum(len(payload) for payload in BUNDLE_BYTES.values())
-            with mock.patch.object(publisher, "MAX_AGGREGATE_BYTES", aggregate - 1):
-                with self.assertRaisesRegex(PublishError, "aggregate size limit"):
-                    publisher.publish_files(
-                        version="1.0.0", files=paths, transport=transport
-                    )
+            with (
+                mock.patch.object(publisher, "MAX_AGGREGATE_BYTES", aggregate - 1),
+                self.assertRaisesRegex(PublishError, "aggregate size limit"),
+            ):
+                publisher.publish_files(
+                    version="1.0.0", files=paths, transport=transport
+                )
             self.assertEqual(transport.request_calls, 0)
 
     def test_path_replacement_after_snapshot_cannot_change_uploaded_bytes(self) -> None:
@@ -243,15 +245,10 @@ class PublishSignerBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             paths = make_bundle(Path(temporary))
             transport = ReplacingTransport(paths)
-            publisher.publish_files(
-                version="1.0.0", files=paths, transport=transport
-            )
+            publisher.publish_files(version="1.0.0", files=paths, transport=transport)
             self.assertEqual(remote_payloads(transport), BUNDLE_BYTES)
             self.assertTrue(
-                all(
-                    path.read_bytes() == b"attacker-replacement"
-                    for path in paths
-                )
+                all(path.read_bytes() == b"attacker-replacement" for path in paths)
             )
 
     def test_in_place_mutation_after_snapshot_cannot_change_uploaded_bytes(
@@ -275,9 +272,7 @@ class PublishSignerBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             paths = make_bundle(Path(temporary))
             transport = MutatingTransport(paths)
-            publisher.publish_files(
-                version="1.0.0", files=paths, transport=transport
-            )
+            publisher.publish_files(version="1.0.0", files=paths, transport=transport)
             self.assertEqual(remote_payloads(transport), BUNDLE_BYTES)
 
 

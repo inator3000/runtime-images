@@ -7,7 +7,6 @@ on:
     tags:
       - "python-*"
       - "node-*"
-      - "signer-*"
   pull_request:
     branches:
       - main
@@ -21,7 +20,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate source without release credentials
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate manifest, scripts, and behavioral tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/manifest.py json >/dev/null
+          python3 scripts/attestation_target.py json >/dev/null
+          python3 -m unittest discover -s tests -v
+          python3 -m compileall -q patches scripts tests
+          bash -n \
+            scripts/run_signer_bundle_tool.sh \
+            scripts/scan_signer_bundle.sh \
+            scripts/verify_images.sh \
+            scripts/verify_node_images.sh \
+            scripts/verify_signer_image.sh \
+            scripts/publish_image.sh \
+            scripts/publish_attestation.sh
+
   images:
+    if: ${{ gitea.event_name != 'pull_request' }}
     runs-on: inator-dev
     timeout-minutes: 120
     steps:
@@ -109,6 +135,8 @@ jobs:
           python3 -m unittest discover -s tests -v
           python3 -m compileall -q patches scripts tests
           bash -n \
+            scripts/run_signer_bundle_tool.sh \
+            scripts/scan_signer_bundle.sh \
             scripts/verify_images.sh \
             scripts/verify_node_images.sh \
             scripts/verify_signer_image.sh \
@@ -130,9 +158,6 @@ jobs:
               ;;
             node-*)
               expected_tag="$(python3 scripts/manifest.py node-release-tag)"
-              ;;
-            signer-*)
-              expected_tag="$(python3 scripts/manifest.py signer-release-tag)"
               ;;
             *)
               echo "Unsupported runtime image release tag: ${actual_tag}" >&2
@@ -180,43 +205,6 @@ jobs:
             --tag "${builder_image}" \
             .
           scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
-
-      - name: Build hermetic signer runtime
-        shell: bash
-        env:
-          GITEA_PACKAGE_USER: ${{ secrets.REGISTRY_USER }}
-          GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cd "${SOURCE_ROOT}"
-          signer_wheels="$(mktemp -d "${RUNNER_TEMP:?}/signer-wheels.XXXXXX")"
-          python3 scripts/prepare_signer_wheels.py --output "${signer_wheels}"
-          signer_image="signer-runtime:sha-${GITHUB_SHA}"
-          docker build \
-            --target signer-runtime \
-            --provenance=mode=max \
-            --sbom=true \
-            --build-context "signer_wheels=${signer_wheels}" \
-            --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
-            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
-            --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
-            --build-arg "UV_VERSION=${UV_VERSION}" \
-            --build-arg "UV_SHA256=${UV_SHA256}" \
-            --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
-            --build-arg "SIGNER_VERSION=${SIGNER_VERSION}" \
-            --build-arg "SIGNER_AGENT_KIT_VERSION=${SIGNER_AGENT_KIT_VERSION}" \
-            --build-arg "SIGNER_AGENT_KIT_REVISION=${SIGNER_AGENT_KIT_REVISION}" \
-            --build-arg "SIGNER_AGENT_KIT_SHA256=${SIGNER_AGENT_KIT_SHA256}" \
-            --build-arg "SIGNER_CRYPTOGRAPHY_VERSION=${SIGNER_CRYPTOGRAPHY_VERSION}" \
-            --build-arg "SIGNER_CRYPTOGRAPHY_SHA256=${SIGNER_CRYPTOGRAPHY_SHA256}" \
-            --build-arg "SIGNER_CFFI_VERSION=${SIGNER_CFFI_VERSION}" \
-            --build-arg "SIGNER_CFFI_SHA256=${SIGNER_CFFI_SHA256}" \
-            --build-arg "SIGNER_PYCPARSER_VERSION=${SIGNER_PYCPARSER_VERSION}" \
-            --build-arg "SIGNER_PYCPARSER_SHA256=${SIGNER_PYCPARSER_SHA256}" \
-            --tag "${signer_image}" \
-            .
-          rm -rf -- "${signer_wheels}"
-          scripts/verify_signer_image.sh "${signer_image}" "${GITHUB_SHA}"
 
       - name: Build Node runtime, builder and hybrid targets
         shell: bash
@@ -304,22 +292,6 @@ jobs:
           CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
           APP_IMAGE: python-builder:sha-${{ gitea.sha }}
           APP_VERSION: ${{ env.BUILDER_VERSION }}
-          APP_REVISION: ${{ gitea.sha }}
-        run: |
-          export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
-          export CI_DEPLOY_DIR="${SOURCE_ROOT}"
-          cd "${SOURCE_ROOT}"
-          bash "${CI_KIT_ROOT}/scripts/image_scan.sh"
-
-      - name: Scan exact signer runtime image
-        shell: bash
-        env:
-          CI_COMMIT_SHA: ${{ gitea.sha }}
-          CI_IMAGE_SCAN_POLICY: block-fixable-high-critical
-          CI_IMAGE_SCAN_VEX_FILE: security/openvex.json
-          CI_GRYPE_IMAGE: ${{ env.GRYPE_IMAGE }}
-          APP_IMAGE: signer-runtime:sha-${{ gitea.sha }}
-          APP_VERSION: ${{ env.SIGNER_VERSION }}
           APP_REVISION: ${{ gitea.sha }}
         run: |
           export CI_KIT_ROOT="${SOURCE_ROOT}/.ci/ci-kit"
@@ -487,36 +459,6 @@ jobs:
             echo "\`PYTHON_NODE_RUNTIME_IMAGE=${python_node_runtime_ref}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Publish immutable signer runtime
-        if: ${{ startsWith(gitea.ref, 'refs/tags/signer-') }}
-        shell: bash
-        env:
-          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cd "${SOURCE_ROOT}"
-          scripts/publish_image.sh \
-            "signer-runtime:sha-${GITHUB_SHA}" \
-            "gitea.misaka.ai/inator3000/signer-runtime" \
-            "${SIGNER_TAG}" \
-            "${SOURCE_ROOT}/.ci/ci-kit" \
-            preflight >/dev/null
-          signer_ref="$(
-            scripts/publish_image.sh \
-              "signer-runtime:sha-${GITHUB_SHA}" \
-              "gitea.misaka.ai/inator3000/signer-runtime" \
-              "${SIGNER_TAG}" \
-              "${SOURCE_ROOT}/.ci/ci-kit"
-          )"
-          {
-            echo "## Immutable signer runtime"
-            echo
-            echo "\`SIGNER_RUNTIME_IMAGE=${signer_ref}\`"
-            echo
-            echo "Source agent-kit: \`${SIGNER_AGENT_KIT_REVISION}\`"
-          } >> "${GITHUB_STEP_SUMMARY}"
-
       - name: Remove local canary tags
         if: ${{ always() }}
         shell: bash
@@ -527,7 +469,6 @@ jobs:
             "node-runtime:sha-${GITHUB_SHA}" \
             "node-builder:sha-${GITHUB_SHA}" \
             "python-node-runtime:sha-${GITHUB_SHA}" \
-            "signer-runtime:sha-${GITHUB_SHA}" \
             >/dev/null 2>&1 || true
           if [ -n "${SOURCE_ROOT:-}" ]; then
             case "${SOURCE_ROOT}" in
@@ -540,14 +481,21 @@ jobs:
                 ;;
             esac
           fi
-
   release-ready:
     name: release-ready
     if: ${{ always() }}
-    needs: images
+    needs: [validate, images]
     runs-on: ubuntu-latest
     steps:
       - name: Require successful image gates
         env:
           IMAGES_RESULT: ${{ needs.images.result }}
-        run: test "${IMAGES_RESULT}" = success
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          EVENT_NAME: ${{ gitea.event_name }}
+        run: |
+          test "${VALIDATE_RESULT}" = success
+          if [ "${EVENT_NAME}" = pull_request ]; then
+            test "${IMAGES_RESULT}" = skipped
+          else
+            test "${IMAGES_RESULT}" = success
+          fi

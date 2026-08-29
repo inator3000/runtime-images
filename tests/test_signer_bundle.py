@@ -1,0 +1,570 @@
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from scripts import signer_bundle
+from scripts.signer_bundle import (
+    BundleError,
+    attest,
+    build,
+    canonicalize_sbom,
+    canonicalize_scan,
+    validate_fixable_fixture,
+    verify,
+)
+
+REVISION = "1" * 40
+AGENT_KIT_REVISION = "2" * 40
+VERSION = "3.14.6-agent-kit0.2.0-r2"
+SYFT_IMAGE = "anchore/syft:v1.51.0@sha256:" + "7" * 64
+GRYPE_IMAGE = "anchore/grype:v0.117.0@sha256:" + "8" * 64
+GRYPE_DB_URL = "https://grype.anchore.io/databases/v6/test.tar.zst"
+GRYPE_DB_SHA256 = "9" * 64
+GRYPE_DB_BUILT = "2026-08-28T09:21:39Z"
+GRYPE_DB_SCHEMA = "v6.1.9"
+OPENSSL_VERSION = "3.5.7-1"
+PACKAGE_VERSIONS = {
+    "inator-agent-kit": "1.0.0",
+    "cryptography": "1.0.0",
+    "cffi": "1.0.0",
+    "pycparser": "1.0.0",
+    "libssl3t64": OPENSSL_VERSION,
+    "openssl": OPENSSL_VERSION,
+    "openssl-provider-legacy": OPENSSL_VERSION,
+}
+
+
+def add_file(
+    archive: tarfile.TarFile, name: str, payload: bytes, *, mode: int = 0o644
+) -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(payload)
+    info.mode = mode
+    info.mtime = 1_999_999_999
+    info.uid = 1234
+    info.gid = 5678
+    archive.addfile(info, io.BytesIO(payload))
+
+
+def source_tar(path: Path, *, reverse: bool = False) -> None:
+    members = [
+        (
+            "var/lib/dpkg/status",
+            f"Package: libssl3t64\nVersion: {OPENSSL_VERSION}\nArchitecture: amd64\n\n".encode(),
+            0o644,
+        ),
+        (
+            "usr/local/lib/python3.14/site-packages/demo-1.0.dist-info/METADATA",
+            b"Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n\n",
+            0o644,
+        ),
+        ("usr/local/bin/python3.14", b"portable-python", 0o755),
+        ("etc/ssl/certs/ca-certificates.crt", b"certificate", 0o644),
+        ("tmp/ignored", b"runtime-state", 0o666),
+    ]
+    if reverse:
+        members.reverse()
+    with tarfile.open(path, "w") as archive:
+        for name, payload, mode in members:
+            add_file(archive, name, payload, mode=mode)
+        link = tarfile.TarInfo("usr/local/bin/python")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "python3.14"
+        link.mode = 0o777
+        archive.addfile(link)
+
+
+class SignerBundleTests(unittest.TestCase):
+    def build(self, root: Path, source: Path, suffix: str) -> tuple[Path, Path]:
+        artifact = root / f"bundle-{suffix}.tar.gz"
+        sbom = root / f"bundle-{suffix}.spdx.json"
+        result = build(
+            source=source,
+            artifact=artifact,
+            sbom=sbom,
+            source_revision=REVISION,
+            signer_version=VERSION,
+            agent_kit_revision=AGENT_KIT_REVISION,
+        )
+        self.assertEqual(result["identity"]["source_revision"], REVISION)
+        return artifact, sbom
+
+    def scan(self, root: Path, sbom: Path, matches: list[dict[str, object]]) -> Path:
+        raw = root / "raw-grype.json"
+        raw.write_text(json.dumps({"matches": matches}), encoding="utf-8")
+        scan = root / "signer-bundle.grype.json"
+        canonicalize_scan(
+            raw=raw,
+            output=scan,
+            sbom=sbom,
+            scanner_image=GRYPE_IMAGE,
+            database_url=GRYPE_DB_URL,
+            database_sha256=GRYPE_DB_SHA256,
+            database_built=GRYPE_DB_BUILT,
+            database_schema=GRYPE_DB_SCHEMA,
+        )
+        return scan
+
+    def versions(self, root: Path) -> Path:
+        versions = root / "versions.json"
+        versions.write_text(
+            json.dumps(
+                {
+                    "grype": {
+                        "database": {
+                            "built": GRYPE_DB_BUILT,
+                            "schemaVersion": GRYPE_DB_SCHEMA,
+                            "sha256": GRYPE_DB_SHA256,
+                            "url": GRYPE_DB_URL,
+                        },
+                        "image": GRYPE_IMAGE,
+                    },
+                    "syft": {"image": SYFT_IMAGE},
+                    "python": {"image": "python:3.14@sha256:" + "3" * 64},
+                    "openssl": {"debianVersion": OPENSSL_VERSION},
+                    "signer": {
+                        name: {
+                            "artifact": f"https://example.invalid/{name}",
+                            "sha256": digit * 64,
+                            "version": "1.0.0",
+                        }
+                        for name, digit in (
+                            ("agentKit", "4"),
+                            ("cryptography", "5"),
+                            ("cffi", "6"),
+                            ("pycparser", "7"),
+                        )
+                    },
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return versions
+
+    def syft_sbom(self, root: Path, suffix: str = "release") -> Path:
+        raw = root / f"raw-syft-{suffix}.json"
+        packages = []
+        for index, (name, version) in enumerate(PACKAGE_VERSIONS.items()):
+            kind = (
+                "deb/debian"
+                if name
+                in {
+                    "libssl3t64",
+                    "openssl",
+                    "openssl-provider-legacy",
+                }
+                else "pypi"
+            )
+            packages.append(
+                {
+                    "SPDXID": f"SPDXRef-Package-{index}",
+                    "downloadLocation": "NOASSERTION",
+                    "externalRefs": [
+                        {
+                            "referenceCategory": "PACKAGE-MANAGER",
+                            "referenceLocator": f"pkg:{kind}/{name}@{version}",
+                            "referenceType": "purl",
+                        }
+                    ],
+                    "filesAnalyzed": False,
+                    "name": name,
+                    "supplier": "NOASSERTION",
+                    "versionInfo": version,
+                }
+            )
+        raw.write_text(
+            json.dumps(
+                {
+                    "SPDXID": "SPDXRef-DOCUMENT",
+                    "comment": "volatile upstream comment",
+                    "creationInfo": {
+                        "created": "2026-08-28T19:00:00Z",
+                        "creators": ["Tool: syft-1.51.0"],
+                    },
+                    "dataLicense": "CC0-1.0",
+                    "documentNamespace": "https://anchore.invalid/random",
+                    "name": "volatile-name",
+                    "packages": list(reversed(packages)),
+                    "spdxVersion": "SPDX-2.3",
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        output = root / f"bundle-{suffix}.syft.spdx.json"
+        canonicalize_sbom(
+            raw=raw,
+            output=output,
+            source_revision=REVISION,
+            signer_version=VERSION,
+            syft_image=SYFT_IMAGE,
+        )
+        return output
+
+    def test_bundle_is_deterministic_normalized_and_self_verifying(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first_source = root / "first.tar"
+            second_source = root / "second.tar"
+            source_tar(first_source)
+            source_tar(second_source, reverse=True)
+            first, first_sbom = self.build(root, first_source, "first")
+            second, second_sbom = self.build(root, second_source, "second")
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(first_sbom.read_bytes(), second_sbom.read_bytes())
+            verified = verify(first)
+            self.assertEqual(
+                verified["identity"]["runtime_id"], "inator-standalone-signer-v1"
+            )
+            with tarfile.open(first, "r:gz") as archive:
+                names = archive.getnames()
+                self.assertEqual(names, sorted(names))
+                self.assertNotIn("tmp/ignored", names)
+                executable = archive.getmember("usr/local/bin/python3.14")
+                data = archive.getmember("etc/ssl/certs/ca-certificates.crt")
+                self.assertEqual(executable.mode, 0o555)
+                self.assertEqual(data.mode, 0o444)
+            sbom = json.loads(first_sbom.read_bytes())
+            packages = {
+                (item["name"], item["versionInfo"]) for item in sbom["packages"]
+            }
+            self.assertIn(("libssl3t64", "3.5.7-1"), packages)
+            self.assertIn(("demo", "1.0"), packages)
+
+    def test_hostile_source_nodes_are_rejected(self) -> None:
+        cases = (
+            ("../escape", tarfile.REGTYPE, b"escape", ""),
+            ("safe/link", tarfile.SYMTYPE, b"", "../../../escape"),
+            ("safe/device", tarfile.CHRTYPE, b"", ""),
+        )
+        for index, (name, kind, payload, target) in enumerate(cases):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "source.tar"
+                with tarfile.open(source, "w") as archive:
+                    info = tarfile.TarInfo(name)
+                    info.type = kind
+                    info.linkname = target
+                    info.size = len(payload)
+                    archive.addfile(info, io.BytesIO(payload) if payload else None)
+                with self.assertRaises(BundleError):
+                    self.build(root, source, str(index))
+
+    def test_duplicate_source_path_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            with tarfile.open(source, "w") as archive:
+                add_file(archive, "usr/local/bin/python", b"one", mode=0o755)
+                add_file(archive, "usr/local/bin/python", b"two", mode=0o755)
+            with self.assertRaisesRegex(BundleError, "duplicate"):
+                self.build(root, source, "duplicate")
+
+    def test_non_directory_ancestor_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            with tarfile.open(source, "w") as archive:
+                link = tarfile.TarInfo("usr/local/bin")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "/outside"
+                archive.addfile(link)
+                add_file(archive, "usr/local/bin/python", b"payload", mode=0o755)
+            with self.assertRaisesRegex(BundleError, "non-directory ancestor"):
+                self.build(root, source, "ancestor")
+
+    def test_hardlinks_are_rejected_even_when_the_target_is_in_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            with tarfile.open(source, "w") as archive:
+                add_file(archive, "usr/local/bin/python", b"payload", mode=0o755)
+                link = tarfile.TarInfo("usr/local/bin/python-hardlink")
+                link.type = tarfile.LNKTYPE
+                link.linkname = "usr/local/bin/python"
+                archive.addfile(link)
+            with self.assertRaisesRegex(BundleError, "hardlink"):
+                self.build(root, source, "hardlink")
+
+    def test_truncated_bundle_and_changed_payload_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            artifact, _ = self.build(root, source, "valid")
+            damaged = root / "damaged.tar.gz"
+            damaged.write_bytes(artifact.read_bytes()[:-64])
+            with self.assertRaises((BundleError, tarfile.TarError, EOFError)):
+                verify(damaged)
+
+    def test_attestation_binds_artifact_sbom_and_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            artifact, _ = self.build(root, source, "release")
+            sbom = self.syft_sbom(root)
+            scan = self.scan(root, sbom, [])
+            versions = self.versions(root)
+            metadata = root / "signer-bundle.json"
+            provenance = root / "signer-bundle.intoto.json"
+            checksums = root / "SHA256SUMS"
+            attest(
+                artifact=artifact,
+                sbom=sbom,
+                scan=scan,
+                metadata=metadata,
+                provenance=provenance,
+                checksums=checksums,
+                versions=versions,
+            )
+            document = json.loads(metadata.read_bytes())
+            statement = json.loads(provenance.read_bytes())
+            self.assertEqual(document["artifact"], artifact.name)
+            self.assertEqual(
+                statement["subject"][0]["digest"]["sha256"],
+                document["artifact_sha256"],
+            )
+            self.assertEqual(len(checksums.read_text().splitlines()), 5)
+
+    def test_syft_sbom_is_canonical_and_bound_to_the_exact_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = self.syft_sbom(root, "first")
+            second = self.syft_sbom(root, "second")
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            document = json.loads(first.read_bytes())
+            self.assertEqual(
+                document["comment"], f"source revision {REVISION}; {SYFT_IMAGE}"
+            )
+            self.assertEqual(
+                document["creationInfo"]["created"], "1970-01-01T00:00:00Z"
+            )
+
+    def test_syft_sbom_without_required_package_identity_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = root / "raw.json"
+            raw.write_text(
+                json.dumps(
+                    {
+                        "SPDXID": "SPDXRef-DOCUMENT",
+                        "creationInfo": {
+                            "created": "2026-08-28T19:00:00Z",
+                            "creators": ["Tool: syft-1.51.0"],
+                        },
+                        "dataLicense": "CC0-1.0",
+                        "documentNamespace": "https://anchore.invalid/random",
+                        "name": "missing-packages",
+                        "packages": [],
+                        "spdxVersion": "SPDX-2.3",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(BundleError, "required package PURLs"):
+                canonicalize_sbom(
+                    raw=raw,
+                    output=root / "output.json",
+                    source_revision=REVISION,
+                    signer_version=VERSION,
+                    syft_image=SYFT_IMAGE,
+                )
+
+    def test_attestation_rejects_an_sbom_package_version_not_in_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            artifact, _ = self.build(root, source, "version-mismatch")
+            sbom = self.syft_sbom(root, "version-mismatch")
+            document = json.loads(sbom.read_bytes())
+            for package in document["packages"]:
+                if package["name"] == "cryptography":
+                    package["versionInfo"] = "9.9.9"
+                    package["externalRefs"][0]["referenceLocator"] = (
+                        "pkg:pypi/cryptography@9.9.9"
+                    )
+            sbom.chmod(0o644)
+            sbom.write_bytes(signer_bundle.canonical_json(document))
+            sbom.chmod(0o444)
+            scan = self.scan(root, sbom, [])
+            with self.assertRaisesRegex(BundleError, "does not match manifest"):
+                attest(
+                    artifact=artifact,
+                    sbom=sbom,
+                    scan=scan,
+                    metadata=root / "metadata.json",
+                    provenance=root / "provenance.json",
+                    checksums=root / "SHA256SUMS",
+                    versions=self.versions(root),
+                )
+
+    def test_bundle_and_evidence_size_boundaries_are_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            artifact, sbom = self.build(root, source, "limits")
+            with tarfile.open(artifact, "r:gz") as archive:
+                regular_sizes = [member.size for member in archive if member.isfile()]
+            total = sum(regular_sizes)
+            largest = max(regular_sizes)
+            artifact_size = artifact.stat().st_size
+            with (
+                mock.patch.object(signer_bundle, "MAX_FILE_BYTES", largest),
+                mock.patch.object(signer_bundle, "MAX_TOTAL_BYTES", total),
+                mock.patch.object(signer_bundle, "MAX_ARTIFACT_BYTES", artifact_size),
+            ):
+                verify(artifact)
+            with (
+                mock.patch.object(signer_bundle, "MAX_FILE_BYTES", largest - 1),
+                self.assertRaisesRegex(BundleError, "size limit"),
+            ):
+                verify(artifact)
+            with (
+                mock.patch.object(signer_bundle, "MAX_TOTAL_BYTES", total - 1),
+                self.assertRaisesRegex(BundleError, "total size limit"),
+            ):
+                verify(artifact)
+            with (
+                mock.patch.object(
+                    signer_bundle, "MAX_ARTIFACT_BYTES", artifact_size - 1
+                ),
+                self.assertRaisesRegex(BundleError, "256 MiB"),
+            ):
+                verify(artifact)
+
+            raw = root / "raw-scan.json"
+            raw.write_text('{"matches":[]}', encoding="utf-8")
+            with mock.patch.object(signer_bundle, "MAX_JSON_BYTES", raw.stat().st_size):
+                canonicalize_scan(
+                    raw=raw,
+                    output=root / "at-limit.json",
+                    sbom=sbom,
+                    scanner_image=GRYPE_IMAGE,
+                    database_url=GRYPE_DB_URL,
+                    database_sha256=GRYPE_DB_SHA256,
+                    database_built=GRYPE_DB_BUILT,
+                    database_schema=GRYPE_DB_SCHEMA,
+                )
+            with (
+                mock.patch.object(
+                    signer_bundle, "MAX_JSON_BYTES", raw.stat().st_size - 1
+                ),
+                self.assertRaisesRegex(BundleError, "size limit"),
+            ):
+                canonicalize_scan(
+                    raw=raw,
+                    output=root / "over-limit.json",
+                    sbom=sbom,
+                    scanner_image=GRYPE_IMAGE,
+                    database_url=GRYPE_DB_URL,
+                    database_sha256=GRYPE_DB_SHA256,
+                    database_built=GRYPE_DB_BUILT,
+                    database_schema=GRYPE_DB_SCHEMA,
+                )
+
+    def test_fixable_high_fixture_requires_a_real_detected_match(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            empty = root / "empty.json"
+            empty.write_text('{"matches":[]}', encoding="utf-8")
+            with self.assertRaisesRegex(BundleError, "missed"):
+                validate_fixable_fixture(empty)
+            detected = root / "detected.json"
+            detected.write_text(
+                json.dumps(
+                    {
+                        "matches": [
+                            {
+                                "artifact": {
+                                    "name": "log4j-core",
+                                    "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+                                    "type": "java-archive",
+                                    "version": "2.14.1",
+                                },
+                                "vulnerability": {
+                                    "fix": {
+                                        "state": "fixed",
+                                        "versions": ["2.17.1"],
+                                    },
+                                    "id": "CVE-2021-44228",
+                                    "namespace": "nvd:cpe",
+                                    "severity": "Critical",
+                                },
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            validate_fixable_fixture(detected)
+
+    def test_attestation_rejects_high_or_critical_scan_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            _, sbom = self.build(root, source, "release")
+            with self.assertRaisesRegex(BundleError, "High/Critical"):
+                self.scan(
+                    root,
+                    sbom=sbom,
+                    matches=[
+                        {
+                            "artifact": {
+                                "name": "openssl",
+                                "type": "deb",
+                                "version": "1.0",
+                            },
+                            "vulnerability": {
+                                "fix": {"state": "fixed", "versions": ["1.1"]},
+                                "id": "CVE-TEST",
+                                "severity": "High",
+                            },
+                        }
+                    ],
+                )
+
+    def test_unfixed_high_match_is_recorded_without_blocking_release(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            _, sbom = self.build(root, source, "unfixed")
+            scan = self.scan(
+                root,
+                sbom,
+                [
+                    {
+                        "artifact": {
+                            "name": "openssl",
+                            "type": "deb",
+                            "version": "1.0",
+                        },
+                        "vulnerability": {
+                            "fix": {"state": "not-fixed", "versions": []},
+                            "id": "CVE-UNFIXED",
+                            "severity": "High",
+                        },
+                    }
+                ],
+            )
+            document = json.loads(scan.read_bytes())
+            self.assertEqual(
+                document["matches"][0]["vulnerability"]["id"], "CVE-UNFIXED"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

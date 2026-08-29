@@ -44,15 +44,49 @@ The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the
 manifest under `/usr/share/inator3000/signer-runtime/` so an extracted appliance
 can prove its toolchain identity without relying on mutable host packages.
-Every release is built with maximum BuildKit provenance and an SBOM, passes the
-same blocking Grype policy as the application fleet, and is published only as
-the immutable `signer-runtime:<version>@sha256:<digest>` identity produced by a
-matching `signer-*` release tag.
+Every release is built twice without a shared build cache. The normalized
+rootfs and internal package inventories must be byte-identical. A digest-pinned
+Syft image then catalogs the exact `docker save` archive, and a digest-pinned
+Grype image scans that SPDX document using the exact downloaded database
+archive declared by `versions.json`. The job also proves that the same database
+detects a known fixable Critical fixture before accepting an empty result for
+the release. Publication produces only the immutable
+`signer-runtime:<version>@sha256:<digest>` identity selected by the matching
+`signer-*` release tag.
 
 The active digest is promoted separately through `ci-kit`; consumers never use
 a mutable `latest` tag. Product names, channels, platforms, protocol versions,
 and artifact URL templates remain app-owned signing policy rather than being
 baked into this runtime.
+
+The same `signer-*` release also publishes a standalone, deterministic rootfs
+bundle for the offline signer appliance. The generic package version contains
+exactly:
+
+- `inator-signer-rootfs.tar.gz`;
+- `inator-signer-rootfs.spdx.json`;
+- `inator-signer-rootfs.grype.json`;
+- `inator-signer-rootfs.intoto.json`;
+- `inator-signer-rootfs.release.json`;
+- `SHA256SUMS`.
+
+The rootfs archive normalizes ownership, timestamps and modes, rejects special
+nodes, hard links, path traversal and trees below symlink ancestors, and embeds
+an exact file manifest plus toolchain identity. Publication snapshots all six
+files through pinned read-only descriptors before its first remote request and
+rereads every uploaded byte. `ci-kit` requires independently reviewed SHA-256
+values for both the rootfs and `SHA256SUMS`, then verifies the complete evidence
+set again before a root-owned atomic install.
+
+`signer-*` tags run only on a dedicated `inator-release` label. That label is
+reserved for a newly booted one-shot VM with a fresh Docker state, no production
+network or mounts, and distinct read, registry-write and bundle-write
+credentials. The controller must revoke the ephemeral runner registration and
+destroy its VM and disk after every success, failure or timeout. Until that
+external lifecycle is provisioned and evidenced, no signer tag is created and
+the release workflow remains deliberately dormant. A release runner never
+receives a product signing key; the offline appliance never receives a Docker
+socket or permission to run Gitea Actions.
 
 Every published target carries digest-bound BuildKit provenance and an SBOM.
 The Python runtime also embeds read-only backport evidence, removes

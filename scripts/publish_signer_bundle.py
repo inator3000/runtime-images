@@ -88,9 +88,7 @@ class PinnedFile:
                     f"publication input is not a single-link regular file: {path.name}"
                 )
             if metadata.st_size < 0 or metadata.st_size > limit:
-                raise PublishError(
-                    f"publication input exceeds size limit: {path.name}"
-                )
+                raise PublishError(f"publication input exceeds size limit: {path.name}")
             identity = cls._identity(metadata)
             digest = hashlib.sha256()
             size = 0
@@ -327,9 +325,7 @@ def _check_remote(
         raise PublishError(
             f"package lookup failed closed for {source.name}: HTTP {response.status}"
         )
-    actual = _remote_identity(
-        response, name=source.name, max_size=source.max_size
-    )
+    actual = _remote_identity(response, name=source.name, max_size=source.max_size)
     if actual != expected:
         raise PublishError(
             f"immutable package file already exists with different bytes: {source.name}"
@@ -341,9 +337,7 @@ def _validated_paths(files: list[Path]) -> list[Path]:
     by_name: dict[str, Path] = {}
     for source in files:
         if not SAFE_COMPONENT.fullmatch(source.name) or source.name in by_name:
-            raise PublishError(
-                "signer bundle filenames must be unique safe components"
-            )
+            raise PublishError("signer bundle filenames must be unique safe components")
         by_name[source.name] = source
     actual = set(by_name)
     if actual != EXPECTED_FILES:

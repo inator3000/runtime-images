@@ -55,8 +55,17 @@
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",
     "publicKeySha256": "d1cbb061495f56d725840cf9b6a3c913e02b254c3fcd2fbbd47ce8729867911d"
   },
+  "syft": {
+    "image": "anchore/syft:v1.51.0@sha256:678bfa565b60f747aac0f8e964fe5588a24445b8d0a480e91f6efd70020dfbb0"
+  },
   "grype": {
-    "image": "anchore/grype@sha256:fd4ab4d1042b522c896e73bdf09ab8bf384fa417df99d6dd0d6e1008c7e7c821"
+    "image": "anchore/grype:v0.117.0@sha256:ddf9e9f204049f3a4a0955ef70873cabab6a31432125ad4f20a490b54950a253",
+    "database": {
+      "schemaVersion": "v6.1.9",
+      "built": "2026-08-28T09:21:39Z",
+      "url": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9_2026-08-28T02:58:52Z_1787908899.tar.zst",
+      "sha256": "e97c0e5e87c834bde464f3039da3a142cc0874c097681d87fe8a2e910a64c5cb"
+    }
   },
   "signer": {
     "revision": 1,
