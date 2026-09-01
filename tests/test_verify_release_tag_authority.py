@@ -174,6 +174,18 @@ class ReleaseTagAuthorityTests(unittest.TestCase):
                         policy=POLICY,
                     )
 
+    def test_rejects_an_unreviewed_rule_field(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.protections[0]["bypass"] = True
+        with self.assertRaisesRegex(TagAuthorityError, "response is invalid"):
+            evaluate(
+                fetcher,
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="signer-*",
+                policy=POLICY,
+            )
+
     def test_rejects_the_wrong_family_policy(self) -> None:
         with self.assertRaisesRegex(TagAuthorityError, "input"):
             evaluate(

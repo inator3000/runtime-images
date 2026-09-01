@@ -73,7 +73,12 @@ class Fetcher(Protocol):
 
 
 def _normalize_rule(rule: Any) -> dict[str, Any]:
-    if not isinstance(rule, dict):
+    if not isinstance(rule, dict) or set(rule) != {
+        "id",
+        "name_pattern",
+        "whitelist_teams",
+        "whitelist_usernames",
+    }:
         raise TagAuthorityError("tag protection response is invalid")
     identifier = rule.get("id")
     users = rule.get("whitelist_usernames")
