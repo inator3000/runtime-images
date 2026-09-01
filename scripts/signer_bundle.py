@@ -1026,9 +1026,35 @@ def _canonical_match(match: object) -> dict[str, object]:
     return result
 
 
-def _trusted_locations(artifact: dict[str, object], *, index: int) -> list[str]:
+def _is_exact_generic_python_artifact(
+    artifact: dict[str, object], *, product: str
+) -> bool:
+    prefix = "pkg:generic/python@"
+    version = product.removeprefix(prefix)
+    return (
+        product.startswith(prefix)
+        and bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version))
+        and artifact.get("name") == "python"
+        and artifact.get("version") == version
+        and artifact.get("purl") == product
+    )
+
+
+def _trusted_locations(
+    artifact: dict[str, object], *, index: int, allow_missing: bool
+) -> list[str]:
     raw_locations = artifact.get("locations")
-    if not isinstance(raw_locations, list) or not raw_locations:
+    if raw_locations is None:
+        if allow_missing:
+            return []
+        raise BundleError(
+            f"ignored Grype match {index} has no trusted artifact location"
+        )
+    if not isinstance(raw_locations, list):
+        raise BundleError(f"ignored Grype match {index} locations are invalid")
+    if not raw_locations:
+        if allow_missing:
+            return []
         raise BundleError(
             f"ignored Grype match {index} has no trusted artifact location"
         )
@@ -1117,8 +1143,16 @@ def _canonical_suppression(
             raise BundleError(
                 f"ignored Grype match {index} vulnerability is mismatched"
             )
+    canonical_artifact = match["artifact"]
+    assert isinstance(canonical_artifact, dict)
     result = dict(match)
-    result["locations"] = _trusted_locations(artifact, index=index)
+    result["locations"] = _trusted_locations(
+        artifact,
+        index=index,
+        allow_missing=_is_exact_generic_python_artifact(
+            canonical_artifact, product=purl
+        ),
+    )
     return pair, result
 
 
@@ -1353,14 +1387,20 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
         assert isinstance(artifact, dict)
         assert isinstance(vulnerability, dict)
         assert isinstance(fix, dict)
+        pair = (str(vulnerability.get("id", "")), str(artifact.get("purl", "")))
         if (
             str(vulnerability.get("severity", "")).lower() not in {"high", "critical"}
             or fix.get("state") != "fixed"
             or not isinstance(fix.get("versions"), list)
             or not fix["versions"]
             or not isinstance(locations, list)
-            or not locations
             or locations != sorted(set(locations))
+            or (
+                not locations
+                and not _is_exact_generic_python_artifact(
+                    artifact, product=str(artifact.get("purl", ""))
+                )
+            )
         ):
             raise BundleError("signer bundle OpenVEX suppression is not actionable")
         for location in locations:
@@ -1374,7 +1414,6 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
                 ) from exc
             if not relative.parts or PurePosixPath(location).as_posix() != location:
                 raise BundleError("signer bundle OpenVEX location is untrusted")
-        pair = (str(vulnerability.get("id", "")), str(artifact.get("purl", "")))
         if pair not in declarations:
             raise BundleError("signer bundle OpenVEX suppression is undeclared")
         suppression_counts[pair] += 1

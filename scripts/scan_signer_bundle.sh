@@ -211,6 +211,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e GRYPE_DB_CACHE_DIR=/grype-cache \
   -e GRYPE_DB_AUTO_UPDATE=false \
+  -e GRYPE_CHECK_FOR_APP_UPDATE=false \
   -e GRYPE_DB_VALIDATE_AGE=false \
   -v "${database_archive}:/database.tar.zst:ro" \
   -v "${database_cache}:/grype-cache:rw" \
@@ -229,6 +230,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e GRYPE_DB_CACHE_DIR=/grype-cache \
   -e GRYPE_DB_AUTO_UPDATE=false \
+  -e GRYPE_CHECK_FOR_APP_UPDATE=false \
   -e GRYPE_DB_VALIDATE_AGE=false \
   -v "${database_cache}:/grype-cache:ro" \
   -v "${signer_source_root}/tests/fixtures:/fixtures:ro" \
@@ -267,6 +269,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e GRYPE_DB_CACHE_DIR=/grype-cache \
   -e GRYPE_DB_AUTO_UPDATE=false \
+  -e GRYPE_CHECK_FOR_APP_UPDATE=false \
   -e GRYPE_DB_VALIDATE_AGE=false \
   -v "${database_cache}:/grype-cache:ro" \
   -v "${bundle_directory}:/evidence:ro" \

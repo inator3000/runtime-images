@@ -892,6 +892,55 @@ class SignerBundleTests(unittest.TestCase):
                 with self.assertRaisesRegex(BundleError, expected):
                     self.scan(root, sbom, [], ignored_matches=ignored)
 
+    def test_vex_suppression_accepts_actual_locationless_python_match(self) -> None:
+        for shape in ("missing", "empty"):
+            with self.subTest(shape=shape), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "source.tar"
+                source_tar(source)
+                _, sbom = self.build(root, source, f"locationless-python-{shape}")
+                actual = ignored_match()
+                artifact = actual["artifact"]
+                assert isinstance(artifact, dict)
+                if shape == "missing":
+                    artifact.pop("locations")
+                else:
+                    artifact["locations"] = []
+
+                scan = self.scan(root, sbom, [], ignored_matches=[actual])
+
+                document = json.loads(scan.read_bytes())
+                suppression = document["vex"]["suppressions"][0]
+                self.assertEqual(suppression["locations"], [])
+                self.assertEqual(
+                    suppression["artifact"],
+                    {
+                        "name": "python",
+                        "purl": "pkg:generic/python@3.14.6",
+                        "type": "binary",
+                        "version": "3.14.6",
+                    },
+                )
+
+    def test_locationless_suppression_requires_exact_python_identity(self) -> None:
+        cases = {
+            "name": "python-shadow",
+            "version": "3.14.5",
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                raw = ignored_match()
+                artifact = raw["artifact"]
+                assert isinstance(artifact, dict)
+                artifact["locations"] = []
+                artifact[field] = value
+                with self.assertRaisesRegex(BundleError, "trusted artifact location"):
+                    signer_bundle._canonical_suppression(
+                        raw,
+                        index=0,
+                        declarations={(VEX_CVE, "pkg:generic/python@3.14.6")},
+                    )
+
     def test_attestation_checks_patched_bytes_in_normalized_rootfs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
