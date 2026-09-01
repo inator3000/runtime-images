@@ -10,6 +10,7 @@ import os
 import re
 import ssl
 import urllib.parse
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -19,6 +20,10 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ALLOWED_PATTERNS = {"python-*", "node-*", "signer-*"}
+RFC3339_UTC = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,9})?Z$"
+)
 
 
 class TagAuthorityError(RuntimeError):
@@ -74,8 +79,10 @@ class Fetcher(Protocol):
 
 def _normalize_rule(rule: Any) -> dict[str, Any]:
     if not isinstance(rule, dict) or set(rule) != {
+        "created_at",
         "id",
         "name_pattern",
+        "updated_at",
         "whitelist_teams",
         "whitelist_usernames",
     }:
@@ -83,6 +90,8 @@ def _normalize_rule(rule: Any) -> dict[str, Any]:
     identifier = rule.get("id")
     users = rule.get("whitelist_usernames")
     teams = rule.get("whitelist_teams")
+    created = _timestamp(rule.get("created_at"), name="created_at")
+    updated = _timestamp(rule.get("updated_at"), name="updated_at")
     if (
         isinstance(identifier, bool)
         or not isinstance(identifier, int)
@@ -96,12 +105,28 @@ def _normalize_rule(rule: Any) -> dict[str, Any]:
         or len(teams) != len(set(teams))
     ):
         raise TagAuthorityError("tag protection rule is invalid")
+    if updated < created:
+        raise TagAuthorityError("tag protection timestamps are invalid")
     return {
+        "createdAt": rule["created_at"],
         "id": identifier,
         "namePattern": rule["name_pattern"],
+        "updatedAt": rule["updated_at"],
         "whitelistTeams": sorted(teams),
         "whitelistUsernames": sorted(users),
     }
+
+
+def _timestamp(value: Any, *, name: str) -> datetime:
+    if not isinstance(value, str) or not RFC3339_UTC.fullmatch(value):
+        raise TagAuthorityError(f"tag protection {name} is invalid")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise TagAuthorityError(f"tag protection {name} is invalid") from exc
+    if parsed.tzinfo != UTC:
+        raise TagAuthorityError(f"tag protection {name} is invalid")
+    return parsed
 
 
 def load_policy(document: Any) -> list[dict[str, Any]]:
@@ -200,7 +225,11 @@ def evaluate(
         raise TagAuthorityError("tag protection identities are ambiguous")
     normalized.sort(key=lambda rule: rule["namePattern"])
     effective = [
-        {key: value for key, value in rule.items() if key != "id"}
+        {
+            "namePattern": rule["namePattern"],
+            "whitelistTeams": rule["whitelistTeams"],
+            "whitelistUsernames": rule["whitelistUsernames"],
+        }
         for rule in normalized
     ]
     if effective != policy:

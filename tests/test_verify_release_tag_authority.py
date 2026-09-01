@@ -41,8 +41,10 @@ class FakeFetcher:
         }
         self.protections: list[dict[str, Any]] = [
             {
+                "created_at": "2026-08-28T00:00:00Z",
                 "id": index,
                 "name_pattern": rule["namePattern"],
+                "updated_at": "2026-08-29T00:00:00.123456Z",
                 "whitelist_teams": rule["whitelistTeams"],
                 "whitelist_usernames": rule["whitelistUsernames"],
             }
@@ -85,8 +87,10 @@ class ReleaseTagAuthorityTests(unittest.TestCase):
             [
                 *FakeFetcher().protections,
                 {
+                    "created_at": "2026-08-28T00:00:00Z",
                     "id": 99,
                     "name_pattern": "*",
+                    "updated_at": "2026-08-29T00:00:00Z",
                     "whitelist_teams": [],
                     "whitelist_usernames": ["attacker"],
                 },
@@ -185,6 +189,25 @@ class ReleaseTagAuthorityTests(unittest.TestCase):
                 required_pattern="signer-*",
                 policy=POLICY,
             )
+
+    def test_rejects_invalid_or_reversed_rule_timestamps(self) -> None:
+        for created, updated in (
+            ("not-a-time", "2026-08-29T00:00:00Z"),
+            ("2026-08-30T00:00:00Z", "2026-08-29T00:00:00Z"),
+            ("2026-08-28T00:00:00+00:00", "2026-08-29T00:00:00Z"),
+        ):
+            with self.subTest(created=created, updated=updated):
+                fetcher = FakeFetcher()
+                fetcher.protections[0]["created_at"] = created
+                fetcher.protections[0]["updated_at"] = updated
+                with self.assertRaisesRegex(TagAuthorityError, "timestamp|created_at"):
+                    evaluate(
+                        fetcher,
+                        tag=TAG,
+                        revision=REVISION,
+                        required_pattern="signer-*",
+                        policy=POLICY,
+                    )
 
     def test_rejects_the_wrong_family_policy(self) -> None:
         with self.assertRaisesRegex(TagAuthorityError, "input"):
