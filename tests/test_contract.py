@@ -12,6 +12,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RuntimeImageContractTests(unittest.TestCase):
+    def test_signer_source_refetch_uses_read_only_audit_authority(self) -> None:
+        workflow = (ROOT / ".gitea/workflows/signer-release.yml").read_text()
+        audit_source_password = (
+            "SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}"
+        )
+        registry_source_password = (
+            "SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}"
+        )
+
+        self.assertEqual(workflow.count("SOURCE_USER: asuka"), 2)
+        self.assertEqual(workflow.count(audit_source_password), 2)
+        self.assertNotIn(registry_source_password, workflow)
+        self.assertEqual(
+            workflow.count(
+                "GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}"
+            ),
+            2,
+        )
+
     def test_manifest_is_exact_and_coherent(self) -> None:
         resolved = values(load())
         self.assertEqual(resolved["PYTHON_VERSION"], "3.14.6")

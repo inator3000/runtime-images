@@ -33,8 +33,8 @@ jobs:
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           test "${EVENT_NAME}" = push
@@ -239,8 +239,8 @@ jobs:
           GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
