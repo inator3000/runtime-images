@@ -38,6 +38,12 @@ Signer tags build the standalone signer rootfs on `inator-dev`, using the same
 registry credentials already used by the fleet. There is no manual-dispatch
 publication workflow.
 
+Gitea does not currently populate `gitea.ref_protected` for tag-push events.
+The signer workflow therefore fails closed on a live API reread of the exact
+tag and the complete reviewed `signer-*` protection rule, then hermetically
+refetches the tag at the event commit. It repeats both checks immediately
+before immutable package publication.
+
 `inator-release` must resolve to a newly booted one-shot VM with an empty Docker
 containerd image store. Its controller supplies and independently validates the
 `INATOR_RELEASE_*` lifecycle evidence, revokes the ephemeral runner registration,

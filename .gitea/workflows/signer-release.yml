@@ -29,27 +29,40 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
           RELEASE_REF: ${{ gitea.ref }}
-          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
           set -euo pipefail
           test "${EVENT_NAME}" = push
           test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
-          test "${RELEASE_REF_PROTECTED}" = true
           [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
           source_root="$(pwd -P)"
+          release_root="$(mktemp -d "${RUNNER_TEMP:?}/signer-release.XXXXXX")"
+          printf 'RELEASE_ROOT=%s\n' "${release_root}" >> "${GITHUB_ENV}"
           test "$(git rev-parse HEAD)" = "${RELEASE_SHA}"
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
+          [[ "${RELEASE_REF}" =~ ^refs/tags/(signer-[A-Za-z0-9][A-Za-z0-9._-]{0,119})$ ]]
+          event_tag="${BASH_REMATCH[1]}"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${event_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' \
+            --policy .gitea/release-tag-protection.json \
+            --output "${release_root}/tag-authority-initial.json"
+          scripts/refetch_release_tag.sh \
+            "${source_root}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-initial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           actual_tag="$(python3 scripts/verify_release_event.py \
             --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
             --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
-            --protected "${RELEASE_REF_PROTECTED}" --family signer)"
+            --protected true --family signer)"
+          test "${actual_tag}" = "${event_tag}"
           test "${actual_tag}" = "$(python3 scripts/manifest.py signer-release-tag)"
-          release_root="$(mktemp -d "${RUNNER_TEMP:?}/signer-release.XXXXXX")"
           git_home="${release_root}/git-home"
           wheels="${release_root}/wheels"
           bundle_root="${release_root}/bundle"
@@ -58,7 +71,6 @@ jobs:
           {
             printf 'SOURCE_ROOT=%s\n' "${source_root}"
             printf 'SOURCE_ASSERT_GIT_HOME=%s\n' "${git_home}"
-            printf 'RELEASE_ROOT=%s\n' "${release_root}"
             printf 'SIGNER_WHEELS=%s\n' "${wheels}"
             printf 'SIGNER_BUNDLE_ROOT=%s\n' "${bundle_root}"
           } >> "${GITHUB_ENV}"
@@ -222,14 +234,27 @@ jobs:
       - name: Publish and reread the immutable six-file package
         shell: bash
         env:
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
           GITEA_PACKAGE_USER: ${{ secrets.REGISTRY_USER }}
           GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          RELEASE_REF: ${{ gitea.ref }}
           RELEASE_SHA: ${{ gitea.sha }}
+          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
           scripts/assert_clean_release_source.sh \
             "${SOURCE_ROOT}" "${RELEASE_SHA}" "${SOURCE_ASSERT_GIT_HOME}"
+          actual_tag="${RELEASE_REF#refs/tags/}"
+          python3 scripts/verify_release_tag_authority.py \
+            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --pattern 'signer-*' \
+            --policy .gitea/release-tag-protection.json \
+            --output "${RELEASE_ROOT}/tag-authority-publish.json"
+          scripts/refetch_release_tag.sh \
+            "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
+            "signer-publish-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           python3 scripts/publish_signer_bundle.py \
             --version "${SIGNER_VERSION}" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz" \
