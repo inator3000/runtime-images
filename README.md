@@ -12,7 +12,7 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 - `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
   is the final-image base for Steaminator, whose Python service invokes its
   Steam helper scripts as child processes.
-- `signer-runtime`: a policy-bound Ed25519 signing appliance with exact,
+- `signer-runtime`: a standalone, policy-bound Ed25519 signer rootfs with exact,
   hash-verified `agent-kit` and cryptographic wheels declared by the manifest.
 
 Both Python targets also install and verify the exact Debian security build of
@@ -33,23 +33,22 @@ through an existing discovery tag.
 Pull requests and `main` build, verify and scan all five non-signer image targets
 on the persistent `inator-dev` runner. That job is deliberately credential-free:
 it receives no registry, Cosign, source or authority secret and cannot publish.
-Python and Node tag pushes rebuild the relevant candidates on `inator-release`,
-the same dedicated label used by signer releases. There is no manual-dispatch
+Python and Node tag pushes rebuild the relevant candidates on `inator-release`.
+Signer tags build the standalone signer rootfs on `inator-dev`, using the same
+registry credentials already used by the fleet. There is no manual-dispatch
 publication workflow.
 
 `inator-release` must resolve to a newly booted one-shot VM with an empty Docker
 containerd image store. Its controller supplies and independently validates the
 `INATOR_RELEASE_*` lifecycle evidence, revokes the ephemeral runner registration,
 and destroys the VM and disk after success, failure, cancellation or timeout.
-The runner evidence and fresh live-authority receipts are canonicalized into a
-recoverable `release-evidence` generic-package artifact. Its exact URI and
-digest, together with the runner-evidence digest, are bound into each image's BuildKit
-provenance. The standalone signer provenance binds the same artifact as a
-resolved material. This repository currently has no `inator-release` runner,
-so all release tags remain deliberately dormant until that controller is
-provisioned.
+For Python and Node releases, the runner evidence and fresh live-authority
+receipts are canonicalized into a recoverable `release-evidence`
+generic-package artifact. Its exact URI and digest, together with the
+runner-evidence digest, are bound into each image's BuildKit provenance.
 
-Every publication boundary requires a push event, `gitea.ref_protected`, a live
+Every Python and Node image publication boundary requires a push event,
+`gitea.ref_protected`, a live
 tag that still resolves to the event commit, a hermetic exact-tag refetch, and a
 live tag-protection inventory identical to
 `.gitea/release-tag-protection.json`. The reviewed current inventory is exactly
@@ -91,18 +90,9 @@ Syft image then catalogs the exact `docker save` archive, and a digest-pinned
 Grype image scans that SPDX document using the exact downloaded database
 archive declared by `versions.json`. The job also proves that the same database
 detects a known fixable Critical fixture before accepting an empty result for
-the release. Publication produces only the immutable
-`gitea.misaka.ai/inator3000/signer-runtime@sha256:<digest>` identity authorized
-by the matching `signer-*` release tag.
-
-The active digest is promoted separately through `ci-kit`; consumers never use
-a mutable `latest` tag. Product names, channels, platforms, protocol versions,
-and artifact URL templates remain app-owned signing policy rather than being
-baked into this runtime.
-
-The same `signer-*` release also publishes a standalone, deterministic rootfs
-bundle for the offline signer appliance. The generic package version contains
-exactly:
+the release. Publication produces a standalone, deterministic rootfs bundle
+authorized by the matching protected `signer-*` tag. The generic package
+version is the exact signer version and contains exactly:
 
 - `inator-signer-rootfs.tar.gz`;
 - `inator-signer-rootfs.spdx.json`;
@@ -118,29 +108,17 @@ exact file manifest plus toolchain identity. Publication snapshots all six
 files through pinned read-only descriptors before its first remote request and
 rereads every uploaded byte. `ci-kit` requires independently reviewed SHA-256
 values for both the rootfs and `SHA256SUMS`, then verifies the complete evidence
-set again before a root-owned atomic install.
+set before each signing run. Product names, channels, platforms, protocol
+versions, keys, and artifact URL templates remain app-owned policy rather than
+being baked into this runtime.
 
-The separate
-`release-evidence/<release-tag>.evidence-<sha256>/release-evidence.json` package
-retains the exact runner record and canonical live branch/tag authority
-receipts without expanding the six-file appliance contract. Both publication
-workflows reassert a clean exact source revision immediately before every build
-and publication boundary.
-
-The six-file signer package uses the content-addressed package version
-`<signer-version>.evidence-<release-evidence-sha256>`. A failed attempt can
-therefore be retried without pairing a previous image or partial package with a
-new runner/authority record.
-
-`signer-*` tags run only on a dedicated `inator-release` label. That label is
-reserved for a newly booted one-shot VM with a fresh Docker state, no production
-network or mounts, and distinct read, registry-write and bundle-write
-credentials. The controller must revoke the ephemeral runner registration and
-destroy its VM and disk after every success, failure, cancellation or timeout.
-Until that external lifecycle is provisioned and evidenced, no signer tag is
-created and the release workflow remains deliberately dormant. A release runner
-never receives a product signing key; the offline appliance never receives a
-Docker socket or permission to run Gitea Actions.
+The tag workflow builds the signer twice without shared build cache, compares
+the normalized outputs, scans them with the pinned Grype database, and uploads
+the six files using `REGISTRY_USER`/`REGISTRY_PASSWORD`. Publication is
+immutable and resumable: an existing file is accepted only when its reread bytes
+match exactly. The build runner never receives a product signing key. The
+dedicated signer runner downloads the exact package selected by `ci-kit`; it
+does not need a Docker socket.
 
 Every published target carries digest-bound BuildKit provenance and an SBOM.
 The Python runtime also embeds read-only backport evidence, removes

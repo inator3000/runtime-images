@@ -21,7 +21,7 @@ from scripts.signer_bundle import (
 
 REVISION = "1" * 40
 AGENT_KIT_REVISION = "2" * 40
-VERSION = "3.14.6-agent-kit0.2.0-r2"
+VERSION = "3.14.6-agent-kit0.2.0-r3"
 SYFT_IMAGE = "anchore/syft:v1.51.0@sha256:" + "7" * 64
 GRYPE_IMAGE = "anchore/grype:v0.117.0@sha256:" + "8" * 64
 GRYPE_DB_URL = "https://grype.anchore.io/databases/v6/test.tar.zst"
@@ -29,13 +29,6 @@ GRYPE_DB_SHA256 = "9" * 64
 GRYPE_DB_BUILT = "2026-08-28T09:21:39Z"
 GRYPE_DB_SCHEMA = "v6.1.9"
 OPENSSL_VERSION = "3.5.7-1"
-RELEASE_EVIDENCE_SHA256 = "a" * 64
-RELEASE_EVIDENCE_URI = (
-    "https://gitea.misaka.ai/api/packages/inator3000/generic/"
-    "release-evidence/signer-3.14.6-r2.evidence-"
-    + RELEASE_EVIDENCE_SHA256
-    + "/release-evidence.json"
-)
 PACKAGE_VERSIONS = {
     "inator-agent-kit": "1.0.0",
     "cryptography": "1.0.0",
@@ -358,8 +351,6 @@ class SignerBundleTests(unittest.TestCase):
                 provenance=provenance,
                 checksums=checksums,
                 versions=versions,
-                release_evidence_sha256=RELEASE_EVIDENCE_SHA256,
-                release_evidence_uri=RELEASE_EVIDENCE_URI,
             )
             document = json.loads(metadata.read_bytes())
             statement = json.loads(provenance.read_bytes())
@@ -372,12 +363,15 @@ class SignerBundleTests(unittest.TestCase):
                 statement["predicate"]["runDetails"]["metadata"],
                 {"invocationId": REVISION},
             )
+            materials = statement["predicate"]["buildDefinition"][
+                "resolvedDependencies"
+            ]
             self.assertIn(
-                {
-                    "digest": {"sha256": RELEASE_EVIDENCE_SHA256},
-                    "uri": RELEASE_EVIDENCE_URI,
-                },
-                statement["predicate"]["buildDefinition"]["resolvedDependencies"],
+                "git+https://gitea.misaka.ai/inator3000/runtime-images#versions.json",
+                {material["uri"] for material in materials},
+            )
+            self.assertFalse(
+                any("release-evidence" in material["uri"] for material in materials)
             )
             self.assertEqual(len(checksums.read_text().splitlines()), 5)
 
@@ -452,8 +446,6 @@ class SignerBundleTests(unittest.TestCase):
                     provenance=root / "provenance.json",
                     checksums=root / "SHA256SUMS",
                     versions=self.versions(root),
-                    release_evidence_sha256=RELEASE_EVIDENCE_SHA256,
-                    release_evidence_uri=RELEASE_EVIDENCE_URI,
                 )
 
     def test_bundle_and_evidence_size_boundaries_are_fail_closed(self) -> None:

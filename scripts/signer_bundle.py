@@ -916,8 +916,6 @@ def attest(
     provenance: Path,
     checksums: Path,
     versions: Path,
-    release_evidence_sha256: str,
-    release_evidence_uri: str,
 ) -> None:
     for output in (metadata, provenance, checksums):
         if output.exists():
@@ -935,10 +933,6 @@ def attest(
     scan_payload = _read_bounded(
         scan, limit=MAX_JSON_BYTES, name="signer bundle Grype scan"
     )
-    if not SHA256.fullmatch(release_evidence_sha256) or not HTTPS_URL.fullmatch(
-        release_evidence_uri
-    ):
-        raise BundleError("release evidence material is invalid")
     syft = manifest.get("syft")
     signer = manifest.get("signer")
     openssl = manifest.get("openssl")
@@ -1007,10 +1001,6 @@ def attest(
                 "internalParameters": {},
                 "resolvedDependencies": [
                     *_materials(manifest, versions),
-                    {
-                        "digest": {"sha256": release_evidence_sha256},
-                        "uri": release_evidence_uri,
-                    },
                 ],
             },
             "runDetails": {
@@ -1167,8 +1157,6 @@ def main() -> None:
         "versions",
     ):
         attest_parser.add_argument(f"--{name}", type=Path, required=True)
-    attest_parser.add_argument("--release-evidence-sha256", required=True)
-    attest_parser.add_argument("--release-evidence-uri", required=True)
     args = parser.parse_args()
     try:
         if args.command == "build":
@@ -1219,8 +1207,6 @@ def main() -> None:
                 provenance=args.provenance,
                 checksums=args.checksums,
                 versions=args.versions,
-                release_evidence_sha256=args.release_evidence_sha256,
-                release_evidence_uri=args.release_evidence_uri,
             )
     except (BundleError, OSError, tarfile.TarError) as exc:
         raise SystemExit(f"signer-bundle: {exc}") from exc
