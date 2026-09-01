@@ -164,10 +164,12 @@ def evaluate(
         for component in REPOSITORY.split("/", maxsplit=1)
     )
     tag_path = f"/api/v1/repos/{repository}/tags/{urllib.parse.quote(tag, safe='')}"
-    protection_path = f"/api/v1/repos/{repository}/tag_protections?page=1&limit=1000"
+    protection_path = f"/api/v1/repos/{repository}/tag_protections"
 
     tag_document, tag_digest, _ = fetcher.get(tag_path)
-    protections, _, total_header = fetcher.get(protection_path)
+    protections, protections_response_digest, total_header = fetcher.get(
+        protection_path
+    )
     if (
         not isinstance(tag_document, dict)
         or tag_document.get("name") != tag
@@ -175,20 +177,22 @@ def evaluate(
         or tag_document["commit"].get("sha") != revision
     ):
         raise TagAuthorityError("live release tag does not resolve to the revision")
-    try:
-        total = int(total_header) if total_header is not None else -1
-    except ValueError as exc:
-        raise TagAuthorityError("tag protection pagination is invalid") from exc
     if (
         not isinstance(protections, list)
-        or not 1 <= len(protections) <= 1000
-        or total != len(protections)
+        or len(protections) != len(policy)
+        or len(protections) != len(ALLOWED_PATTERNS)
+        or total_header is not None
     ):
         raise TagAuthorityError("tag protection inventory is invalid")
     normalized = [_normalize_rule(rule) for rule in protections]
     identifiers = [rule["id"] for rule in normalized]
-    if len(identifiers) != len(set(identifiers)):
-        raise TagAuthorityError("tag protection identifiers are ambiguous")
+    patterns = [rule["namePattern"] for rule in normalized]
+    if (
+        len(identifiers) != len(set(identifiers))
+        or len(patterns) != len(set(patterns))
+        or set(patterns) != ALLOWED_PATTERNS
+    ):
+        raise TagAuthorityError("tag protection identities are ambiguous")
     normalized.sort(key=lambda rule: rule["namePattern"])
     effective = [
         {key: value for key, value in rule.items() if key != "id"}
@@ -200,13 +204,29 @@ def evaluate(
     if len(matching) != 1:
         raise TagAuthorityError("required tag protection rule is missing or ambiguous")
     protection_id = matching[0]["id"]
-    protections_digest = hashlib.sha256(canonical_json(effective)).hexdigest()
 
-    final_protections, _, final_total_header = fetcher.get(protection_path)
+    final_protections, final_protections_digest, final_total_header = fetcher.get(
+        protection_path
+    )
     final_tag, final_tag_digest, _ = fetcher.get(tag_path)
+    if (
+        not isinstance(final_protections, list)
+        or len(final_protections) != len(policy)
+        or final_total_header is not None
+    ):
+        raise TagAuthorityError("tag protection changed during verification")
     final_normalized = [_normalize_rule(rule) for rule in final_protections]
     final_normalized.sort(key=lambda rule: rule["namePattern"])
-    if final_total_header != total_header or final_normalized != normalized:
+    final_identifiers = [rule["id"] for rule in final_normalized]
+    final_patterns = [rule["namePattern"] for rule in final_normalized]
+    if (
+        len(final_identifiers) != len(set(final_identifiers))
+        or len(final_patterns) != len(set(final_patterns))
+        or set(final_patterns) != ALLOWED_PATTERNS
+        or final_protections != protections
+        or final_protections_digest != protections_response_digest
+        or final_normalized != normalized
+    ):
         raise TagAuthorityError("tag protection changed during verification")
     if final_tag != tag_document or final_tag_digest != tag_digest:
         raise TagAuthorityError("release tag changed during verification")
@@ -214,8 +234,8 @@ def evaluate(
     return {
         "protection_id": protection_id,
         "protection_pattern": required_pattern,
-        "protection_response_sha256": protections_digest,
-        "protection_total_count": total,
+        "protection_response_sha256": protections_response_digest,
+        "protection_total_count": len(normalized),
         "repository": REPOSITORY,
         "revision": revision,
         "schema": 1,

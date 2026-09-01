@@ -49,12 +49,14 @@ class FakeFetcher:
             for index, rule in enumerate(POLICY, start=5)
         ]
         self.tag_reads = 0
-        self.total_override: str | None = None
+        self.protection_reads = 0
+        self.protection_header: str | None = None
 
     def get(self, path: str) -> tuple[Any, str, str | None]:
-        if "/tag_protections?" in path:
+        if path.endswith("/tag_protections"):
+            self.protection_reads += 1
             document: Any = copy.deepcopy(self.protections)
-            total = self.total_override or str(len(document))
+            total = self.protection_header
         elif "/tags/" in path:
             self.tag_reads += 1
             document = copy.deepcopy(self.tag)
@@ -118,9 +120,25 @@ class ReleaseTagAuthorityTests(unittest.TestCase):
                 policy=POLICY,
             )
 
+    def test_rejects_protection_that_changes_during_verification(self) -> None:
+        class MovingProtectionFetcher(FakeFetcher):
+            def get(self, path: str) -> tuple[Any, str, str | None]:
+                if path.endswith("/tag_protections") and self.protection_reads == 1:
+                    self.protections[2]["id"] = 99
+                return super().get(path)
+
+        with self.assertRaisesRegex(TagAuthorityError, "changed"):
+            evaluate(
+                MovingProtectionFetcher(),
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="signer-*",
+                policy=POLICY,
+            )
+
     def test_rejects_a_truncated_protection_inventory(self) -> None:
         fetcher = FakeFetcher()
-        fetcher.total_override = "4"
+        fetcher.protections.pop()
         with self.assertRaisesRegex(TagAuthorityError, "inventory"):
             evaluate(
                 fetcher,
@@ -129,6 +147,32 @@ class ReleaseTagAuthorityTests(unittest.TestCase):
                 required_pattern="signer-*",
                 policy=POLICY,
             )
+
+    def test_rejects_an_unexpected_pagination_header(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.protection_header = "3"
+        with self.assertRaisesRegex(TagAuthorityError, "inventory"):
+            evaluate(
+                fetcher,
+                tag=TAG,
+                revision=REVISION,
+                required_pattern="signer-*",
+                policy=POLICY,
+            )
+
+    def test_rejects_duplicate_rule_identifiers_or_patterns(self) -> None:
+        for field in ("id", "name_pattern"):
+            with self.subTest(field=field):
+                fetcher = FakeFetcher()
+                fetcher.protections[1][field] = fetcher.protections[0][field]
+                with self.assertRaisesRegex(TagAuthorityError, "ambiguous"):
+                    evaluate(
+                        fetcher,
+                        tag=TAG,
+                        revision=REVISION,
+                        required_pattern="signer-*",
+                        policy=POLICY,
+                    )
 
     def test_rejects_the_wrong_family_policy(self) -> None:
         with self.assertRaisesRegex(TagAuthorityError, "input"):
