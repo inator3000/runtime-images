@@ -227,7 +227,9 @@ jobs:
             --metadata /bundle/inator-signer-rootfs.release.json \
             --provenance /bundle/inator-signer-rootfs.intoto.json \
             --checksums /bundle/SHA256SUMS \
-            --versions /source/versions.json
+            --versions /source/versions.json \
+            --vex /source/security/openvex.json \
+            --security-evidence /source/security/evidence.json
           scripts/run_signer_bundle_tool.sh \
             "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \
             verify --artifact /bundle/inator-signer-rootfs.tar.gz >/dev/null

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import tarfile
@@ -41,6 +42,81 @@ PACKAGE_VERSIONS = {
     "openssl": OPENSSL_VERSION,
     "openssl-provider-legacy": OPENSSL_VERSION,
 }
+PATCHED_PATH = "/usr/local/lib/python3.14/html/parser.py"
+PATCHED_PAYLOAD = b"patched html parser"
+PATCHED_SHA256 = hashlib.sha256(PATCHED_PAYLOAD).hexdigest()
+VEX_CVE = "CVE-2026-15308"
+
+
+def vex_document(
+    *, status: str = "fixed", product: str = "pkg:generic/python@3.14.6"
+) -> dict[str, object]:
+    return {
+        "@context": "https://openvex.dev/ns/v0.2.0",
+        "@id": "https://gitea.misaka.ai/inator3000/runtime-images/security/openvex/test",
+        "author": "inator3000 Security",
+        "role": "Document Creator",
+        "timestamp": "2026-07-30T12:45:00Z",
+        "version": 1,
+        "statements": [
+            {
+                "vulnerability": {"name": VEX_CVE},
+                "products": [{"@id": product}],
+                "status": status,
+                "status_notes": "The exact patched source bytes are verified in the bundle.",
+            }
+        ],
+    }
+
+
+def security_evidence_document() -> dict[str, object]:
+    return {
+        "schemaVersion": 1,
+        "python": {
+            "version": "3.14.6",
+            "upstreamImage": "python:3.14@sha256:" + "3" * 64,
+        },
+        "uv": {
+            "version": "1.0.0",
+            "artifactSha256": "4" * 64,
+            "artifact": "uv.whl",
+        },
+        "backports": [
+            {
+                "vulnerability": VEX_CVE,
+                "upstreamCommit": "5" * 40,
+                "path": PATCHED_PATH,
+                "originalSha256": "6" * 64,
+                "patchedSha256": PATCHED_SHA256,
+            }
+        ],
+    }
+
+
+def ignored_match(
+    *, vulnerability: str = VEX_CVE, product: str = "pkg:generic/python@3.14.6"
+) -> dict[str, object]:
+    return {
+        "artifact": {
+            "locations": [
+                {
+                    "accessPath": "/usr/local/bin/python3.14",
+                    "path": "/usr/local/bin/python3.14",
+                }
+            ],
+            "name": "python",
+            "purl": product,
+            "type": "binary",
+            "version": "3.14.6",
+        },
+        "appliedIgnoreRules": [{"namespace": "vex", "vex-status": "fixed"}],
+        "vulnerability": {
+            "fix": {"state": "fixed", "versions": ["3.14.7"]},
+            "id": vulnerability,
+            "namespace": "nvd:cpe",
+            "severity": "High",
+        },
+    }
 
 
 def add_file(
@@ -62,6 +138,7 @@ def source_tar(
     log_payload: bytes = b"apt log generated at build time",
     certificate_payload: bytes = b"certificate",
     ldconfig_cache_payload: bytes | None = None,
+    patched_payload: bytes = PATCHED_PAYLOAD,
 ) -> None:
     members = [
         (
@@ -75,6 +152,17 @@ def source_tar(
             0o644,
         ),
         ("usr/local/bin/python3.14", b"portable-python", 0o755),
+        (PATCHED_PATH.lstrip("/"), patched_payload, 0o644),
+        (
+            "usr/share/inator3000/security/openvex.json",
+            (json.dumps(vex_document(), indent=2) + "\n").encode(),
+            0o644,
+        ),
+        (
+            "usr/share/inator3000/security/evidence.json",
+            (json.dumps(security_evidence_document(), indent=2) + "\n").encode(),
+            0o644,
+        ),
         ("etc/ssl/certs/ca-certificates.crt", certificate_payload, 0o644),
         ("var/log/dpkg.log", log_payload, 0o644),
         ("tmp/ignored", b"runtime-state", 0o666),
@@ -114,10 +202,40 @@ class SignerBundleTests(unittest.TestCase):
         self.assertEqual(result["identity"]["source_revision"], REVISION)
         return artifact, sbom
 
-    def scan(self, root: Path, sbom: Path, matches: list[dict[str, object]]) -> Path:
+    def vex_evidence(self, root: Path) -> tuple[Path, Path]:
+        vex = root / "openvex.json"
+        evidence = root / "security-evidence.json"
+        vex.write_text(json.dumps(vex_document(), indent=2) + "\n", encoding="utf-8")
+        evidence.write_text(
+            json.dumps(security_evidence_document(), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return vex, evidence
+
+    def scan(
+        self,
+        root: Path,
+        sbom: Path,
+        matches: list[dict[str, object]],
+        *,
+        ignored_matches: list[dict[str, object]] | None = None,
+    ) -> Path:
         raw = root / "raw-grype.json"
-        raw.write_text(json.dumps({"matches": matches}), encoding="utf-8")
+        raw.write_text(
+            json.dumps(
+                {
+                    "ignoredMatches": (
+                        [ignored_match()]
+                        if ignored_matches is None
+                        else ignored_matches
+                    ),
+                    "matches": matches,
+                }
+            ),
+            encoding="utf-8",
+        )
         scan = root / "signer-bundle.grype.json"
+        vex, evidence = self.vex_evidence(root)
         canonicalize_scan(
             raw=raw,
             output=scan,
@@ -127,6 +245,9 @@ class SignerBundleTests(unittest.TestCase):
             database_sha256=GRYPE_DB_SHA256,
             database_built=GRYPE_DB_BUILT,
             database_schema=GRYPE_DB_SCHEMA,
+            vex=vex,
+            security_evidence=evidence,
+            source_revision=REVISION,
         )
         return scan
 
@@ -145,7 +266,10 @@ class SignerBundleTests(unittest.TestCase):
                         "image": GRYPE_IMAGE,
                     },
                     "syft": {"image": SYFT_IMAGE},
-                    "python": {"image": "python:3.14@sha256:" + "3" * 64},
+                    "python": {
+                        "image": "python:3.14@sha256:" + "3" * 64,
+                        "version": "3.14.6",
+                    },
                     "openssl": {"debianVersion": OPENSSL_VERSION},
                     "signer": {
                         name: {
@@ -298,7 +422,9 @@ class SignerBundleTests(unittest.TestCase):
             ):
                 self.build(root, source, "ldconfig-cache")
 
-    def test_semantic_export_difference_fails_with_digest_only_diagnostics(self) -> None:
+    def test_semantic_export_difference_fails_with_digest_only_diagnostics(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             first_source = root / "first.tar"
@@ -307,8 +433,9 @@ class SignerBundleTests(unittest.TestCase):
             source_tar(second_source, certificate_payload=b"second certificate payload")
 
             diagnostics = io.StringIO()
-            with redirect_stdout(diagnostics), self.assertRaisesRegex(
-                BundleError, "semantic file-tree differences"
+            with (
+                redirect_stdout(diagnostics),
+                self.assertRaisesRegex(BundleError, "semantic file-tree differences"),
             ):
                 compare_sources(first_source, second_source)
             output = diagnostics.getvalue()
@@ -320,8 +447,9 @@ class SignerBundleTests(unittest.TestCase):
             first, _ = self.build(root, first_source, "first-semantic")
             second, _ = self.build(root, second_source, "second-semantic")
             diagnostics = io.StringIO()
-            with redirect_stdout(diagnostics), self.assertRaisesRegex(
-                BundleError, "normalized signer bundles differ"
+            with (
+                redirect_stdout(diagnostics),
+                self.assertRaisesRegex(BundleError, "normalized signer bundles differ"),
             ):
                 compare_artifacts(first, second)
             output = diagnostics.getvalue()
@@ -433,6 +561,7 @@ class SignerBundleTests(unittest.TestCase):
             metadata = root / "signer-bundle.json"
             provenance = root / "signer-bundle.intoto.json"
             checksums = root / "SHA256SUMS"
+            vex, evidence = self.vex_evidence(root)
             attest(
                 artifact=artifact,
                 sbom=sbom,
@@ -441,6 +570,8 @@ class SignerBundleTests(unittest.TestCase):
                 provenance=provenance,
                 checksums=checksums,
                 versions=versions,
+                vex=vex,
+                security_evidence=evidence,
             )
             document = json.loads(metadata.read_bytes())
             statement = json.loads(provenance.read_bytes())
@@ -459,6 +590,14 @@ class SignerBundleTests(unittest.TestCase):
             self.assertIn(
                 "git+https://gitea.misaka.ai/inator3000/runtime-images#versions.json",
                 {material["uri"] for material in materials},
+            )
+            self.assertIn(
+                "git+https://gitea.misaka.ai/inator3000/runtime-images#security/openvex.json",
+                {material["uri"] for material in materials},
+            )
+            self.assertEqual(document["schema"], 2)
+            self.assertEqual(
+                document["openvex_sha256"], hashlib.sha256(vex.read_bytes()).hexdigest()
             )
             self.assertFalse(
                 any("release-evidence" in material["uri"] for material in materials)
@@ -527,6 +666,7 @@ class SignerBundleTests(unittest.TestCase):
             sbom.write_bytes(signer_bundle.canonical_json(document))
             sbom.chmod(0o444)
             scan = self.scan(root, sbom, [])
+            vex, evidence = self.vex_evidence(root)
             with self.assertRaisesRegex(BundleError, "does not match manifest"):
                 attest(
                     artifact=artifact,
@@ -536,6 +676,8 @@ class SignerBundleTests(unittest.TestCase):
                     provenance=root / "provenance.json",
                     checksums=root / "SHA256SUMS",
                     versions=self.versions(root),
+                    vex=vex,
+                    security_evidence=evidence,
                 )
 
     def test_bundle_and_evidence_size_boundaries_are_fail_closed(self) -> None:
@@ -574,7 +716,17 @@ class SignerBundleTests(unittest.TestCase):
                 verify(artifact)
 
             raw = root / "raw-scan.json"
-            raw.write_text('{"matches":[]}', encoding="utf-8")
+            raw.write_text(
+                json.dumps(
+                    {
+                        "ignoredMatches": [ignored_match()],
+                        "matches": [],
+                        "padding": "x" * 4096,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            vex, evidence = self.vex_evidence(root)
             with mock.patch.object(signer_bundle, "MAX_JSON_BYTES", raw.stat().st_size):
                 canonicalize_scan(
                     raw=raw,
@@ -585,6 +737,9 @@ class SignerBundleTests(unittest.TestCase):
                     database_sha256=GRYPE_DB_SHA256,
                     database_built=GRYPE_DB_BUILT,
                     database_schema=GRYPE_DB_SCHEMA,
+                    vex=vex,
+                    security_evidence=evidence,
+                    source_revision=REVISION,
                 )
             with (
                 mock.patch.object(
@@ -601,6 +756,9 @@ class SignerBundleTests(unittest.TestCase):
                     database_sha256=GRYPE_DB_SHA256,
                     database_built=GRYPE_DB_BUILT,
                     database_schema=GRYPE_DB_SCHEMA,
+                    vex=vex,
+                    security_evidence=evidence,
+                    source_revision=REVISION,
                 )
 
     def test_fixable_high_fixture_requires_a_real_detected_match(self) -> None:
@@ -693,6 +851,104 @@ class SignerBundleTests(unittest.TestCase):
             self.assertEqual(
                 document["matches"][0]["vulnerability"]["id"], "CVE-UNFIXED"
             )
+
+    def test_tracked_openvex_and_backports_form_exact_evidence(self) -> None:
+        vex_payload = (Path(__file__).parents[1] / "security/openvex.json").read_bytes()
+        evidence_payload = (
+            Path(__file__).parents[1] / "security/evidence.json"
+        ).read_bytes()
+        vex = signer_bundle._validate_openvex(vex_payload)
+        declarations = vex["declarations"]
+        self.assertIsInstance(declarations, list)
+        assert isinstance(declarations, list)
+        evidence = signer_bundle._validate_security_evidence(
+            evidence_payload, declarations=declarations
+        )
+        self.assertEqual(len(declarations), 3)
+        self.assertEqual(len(evidence["patches"]), 3)
+
+        invalid = vex_document()
+        invalid["version"] = True
+        with self.assertRaisesRegex(BundleError, "positive integer"):
+            signer_bundle._validate_openvex(json.dumps(invalid).encode())
+
+    def test_vex_suppression_requires_exact_scoped_fixed_match(self) -> None:
+        cases: list[tuple[str, list[dict[str, object]], str]] = []
+        mismatched = ignored_match(product="pkg:generic/python@3.14.5")
+        cases.append(("mismatched product", [mismatched], "undeclared"))
+        outside = ignored_match()
+        assert isinstance(outside["artifact"], dict)
+        outside["artifact"]["locations"] = [{"path": "/opt/python"}]
+        cases.append(("outside runtime", [outside], "outside /usr/local"))
+        duplicate = ignored_match()
+        cases.append(("duplicate", [duplicate, duplicate.copy()], "multiple ignored"))
+        for label, ignored, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "source.tar"
+                source_tar(source)
+                _, sbom = self.build(root, source, label.replace(" ", "-"))
+                with self.assertRaisesRegex(BundleError, expected):
+                    self.scan(root, sbom, [], ignored_matches=ignored)
+
+    def test_attestation_checks_patched_bytes_in_normalized_rootfs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source, patched_payload=b"tampered patched module")
+            artifact, _ = self.build(root, source, "tampered-backport")
+            sbom = self.syft_sbom(root, "tampered-backport")
+            scan = self.scan(root, sbom, [])
+            vex, evidence = self.vex_evidence(root)
+            with self.assertRaisesRegex(BundleError, "lacks patched bytes"):
+                attest(
+                    artifact=artifact,
+                    sbom=sbom,
+                    scan=scan,
+                    metadata=root / "metadata.json",
+                    provenance=root / "provenance.json",
+                    checksums=root / "SHA256SUMS",
+                    versions=self.versions(root),
+                    vex=vex,
+                    security_evidence=evidence,
+                )
+
+    def test_blocking_diagnostics_do_not_echo_untrusted_payloads(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source)
+            _, sbom = self.build(root, source, "blocked-diagnostics")
+            diagnostic = io.StringIO()
+            with (
+                redirect_stdout(diagnostic),
+                self.assertRaisesRegex(BundleError, "High/Critical"),
+            ):
+                self.scan(
+                    root,
+                    sbom,
+                    [
+                        {
+                            "artifact": {
+                                "name": "unsafe-package",
+                                "purl": "pkg:pypi/unsafe-package@1.0",
+                                "type": "python",
+                                "version": "1.0",
+                                "secret": "must-not-be-logged",
+                            },
+                            "vulnerability": {
+                                "fix": {"state": "fixed", "versions": ["1.1"]},
+                                "id": "CVE-2026-99999",
+                                "namespace": "nvd:cpe",
+                                "severity": "Critical",
+                            },
+                        }
+                    ],
+                )
+            output = diagnostic.getvalue()
+            self.assertIn('"classification":"blocked-fixable-high-critical"', output)
+            self.assertIn('"vulnerability":"CVE-2026-99999"', output)
+            self.assertNotIn("must-not-be-logged", output)
 
 
 if __name__ == "__main__":

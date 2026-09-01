@@ -101,8 +101,15 @@ rootfs and internal package inventories must be byte-identical. A digest-pinned
 Syft image then catalogs the exact `docker save` archive, and a digest-pinned
 Grype image scans that SPDX document using the exact downloaded database
 archive declared by `versions.json`. The job also proves that the same database
-detects a known fixable Critical fixture before accepting an empty result for
-the release. Publication produces a standalone, deterministic rootfs bundle
+detects a known fixable Critical fixture. The scan applies one immutable
+OpenVEX snapshot from the exact source revision and records every ignored
+finding in canonical evidence. A suppression is accepted only when a tracked
+fixed CVE/product declaration matches one fixable High/Critical finding below
+`/usr/local`, the security backport evidence matches it one-to-one, and the
+normalized rootfs contains the exact patched bytes. Any remaining fixable
+High/Critical finding blocks publication. OpenVEX and backport hashes are bound
+into the scan, release metadata, and SLSA materials. Publication then produces
+a standalone, deterministic rootfs bundle
 authorized by the matching protected `signer-*` tag. The generic package
 version is the exact signer version and contains exactly:
 

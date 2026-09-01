@@ -9,7 +9,9 @@ import io
 import json
 import re
 import tarfile
+from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from email.parser import BytesParser
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -20,6 +22,7 @@ MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024 * 1024
+MAX_SECURITY_DOCUMENT_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 MAX_IDENTITY_BYTES = 16 * 1024
 EXCLUDED_ROOTS = {"dev", "proc", "run", "sys", "tmp"}
@@ -33,6 +36,11 @@ SAFE_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 GRYPE_IMAGE = re.compile(r"^anchore/grype:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$")
 SYFT_IMAGE = re.compile(r"^anchore/syft:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$")
 HTTPS_URL = re.compile(r"^https://[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$")
+CVE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$")
+OPENVEX_CONTEXT = "https://openvex.dev/ns/v0.2.0"
+TRUSTED_VEX_ROOT = PurePosixPath("/usr/local")
+OPENVEX_PATH = "usr/share/inator3000/security/openvex.json"
+SECURITY_EVIDENCE_PATH = "usr/share/inator3000/security/evidence.json"
 
 
 class BundleError(RuntimeError):
@@ -476,7 +484,9 @@ def _diagnose_entry_differences(
     right: dict[str, dict[str, object]],
 ) -> tuple[int, int]:
     differences = [
-        path for path in sorted(set(left) | set(right)) if left.get(path) != right.get(path)
+        path
+        for path in sorted(set(left) | set(right))
+        if left.get(path) != right.get(path)
     ]
     for path in differences[:64]:
         excluded = _has_prefix(path, NONSEMANTIC_PREFIXES)
@@ -498,9 +508,7 @@ def _diagnose_entry_differences(
     if len(differences) > 64:
         print(f"signer-rootfs-differences-omitted={len(differences) - 64}")
     # Count semantic differences beyond the bounded diagnostics too.
-    semantic = sum(
-        not _has_prefix(path, NONSEMANTIC_PREFIXES) for path in differences
-    )
+    semantic = sum(not _has_prefix(path, NONSEMANTIC_PREFIXES) for path in differences)
     return len(differences), semantic
 
 
@@ -592,6 +600,251 @@ def _json_document(
 
 def _strict_json(payload: bytes, *, name: str) -> dict[str, object]:
     return _json_document(payload, name=name, canonical=True)
+
+
+def _exact_fields(
+    value: dict[str, object],
+    *,
+    name: str,
+    required: set[str],
+    optional: set[str] | None = None,
+) -> None:
+    optional = optional or set()
+    if missing := required - set(value):
+        raise BundleError(f"{name} is missing fields: {', '.join(sorted(missing))}")
+    if unknown := set(value) - required - optional:
+        raise BundleError(
+            f"{name} has unsupported fields: {', '.join(sorted(unknown))}"
+        )
+
+
+def _present_string(value: object, *, name: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise BundleError(f"{name} must be a non-empty normalized string")
+    return value
+
+
+def _timestamp(value: object, *, name: str) -> str:
+    timestamp = _present_string(value, name=name)
+    normalized = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise BundleError(f"{name} must be an RFC 3339 timestamp") from exc
+    if parsed.tzinfo is None:
+        raise BundleError(f"{name} must include a timezone")
+    return timestamp
+
+
+def _versioned_purl(value: object, *, name: str) -> str:
+    purl = _present_string(value, name=name)
+    if (
+        not purl.startswith("pkg:")
+        or any(character.isspace() for character in purl)
+        or "*" in purl
+    ):
+        raise BundleError(f"{name} must be an exact package URL")
+    coordinate = purl.split("?", 1)[0].split("#", 1)[0]
+    if "/" not in coordinate or "@" not in coordinate.rsplit("/", 1)[-1]:
+        raise BundleError(f"{name} must include an exact package version")
+    if not coordinate.rsplit("@", 1)[1]:
+        raise BundleError(f"{name} must include an exact package version")
+    return purl
+
+
+def _validate_openvex(payload: bytes) -> dict[str, object]:
+    document = _json_document(payload, name="tracked OpenVEX document")
+    _exact_fields(
+        document,
+        name="OpenVEX document",
+        required={"@context", "@id", "author", "timestamp", "version", "statements"},
+        optional={"role", "last_updated"},
+    )
+    if document.get("@context") != OPENVEX_CONTEXT:
+        raise BundleError("OpenVEX context is invalid")
+    document_id = _present_string(document.get("@id"), name="OpenVEX @id")
+    if not document_id.startswith("https://"):
+        raise BundleError("OpenVEX @id must be an HTTPS IRI")
+    _present_string(document.get("author"), name="OpenVEX author")
+    _timestamp(document.get("timestamp"), name="OpenVEX timestamp")
+    if "last_updated" in document:
+        _timestamp(document["last_updated"], name="OpenVEX last_updated")
+    if "role" in document:
+        _present_string(document["role"], name="OpenVEX role")
+    if type(document.get("version")) is not int or int(document["version"]) < 1:
+        raise BundleError("OpenVEX version must be a positive integer")
+    statements = document.get("statements")
+    if not isinstance(statements, list) or not 1 <= len(statements) <= 64:
+        raise BundleError("OpenVEX must contain 1 to 64 statements")
+    declarations: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for index, raw_statement in enumerate(statements):
+        if not isinstance(raw_statement, dict):
+            raise BundleError(f"OpenVEX statement {index} must be an object")
+        _exact_fields(
+            raw_statement,
+            name=f"OpenVEX statement {index}",
+            required={"vulnerability", "products", "status", "status_notes"},
+            optional={"@id", "timestamp", "last_updated", "version"},
+        )
+        if raw_statement.get("status") != "fixed":
+            raise BundleError(f"OpenVEX statement {index} status must be fixed")
+        notes = _present_string(
+            raw_statement.get("status_notes"),
+            name=f"OpenVEX statement {index} status_notes",
+        )
+        if len(notes) < 20:
+            raise BundleError("OpenVEX fixed status requires remediation evidence")
+        if "@id" in raw_statement:
+            _present_string(raw_statement["@id"], name=f"OpenVEX statement {index} @id")
+        if "timestamp" in raw_statement:
+            _timestamp(
+                raw_statement["timestamp"],
+                name=f"OpenVEX statement {index} timestamp",
+            )
+        if "last_updated" in raw_statement:
+            _timestamp(
+                raw_statement["last_updated"],
+                name=f"OpenVEX statement {index} last_updated",
+            )
+        if "version" in raw_statement and (
+            type(raw_statement["version"]) is not int
+            or int(raw_statement["version"]) < 1
+        ):
+            raise BundleError(
+                f"OpenVEX statement {index} version must be a positive integer"
+            )
+        vulnerability = raw_statement.get("vulnerability")
+        products = raw_statement.get("products")
+        if not isinstance(vulnerability, dict):
+            raise BundleError(f"OpenVEX statement {index} vulnerability is invalid")
+        _exact_fields(
+            vulnerability,
+            name=f"OpenVEX statement {index} vulnerability",
+            required={"name"},
+        )
+        vulnerability_id = _present_string(
+            vulnerability.get("name"),
+            name=f"OpenVEX statement {index} vulnerability name",
+        )
+        if not CVE.fullmatch(vulnerability_id):
+            raise BundleError("OpenVEX vulnerability must be an exact CVE identifier")
+        if not isinstance(products, list) or len(products) != 1:
+            raise BundleError("OpenVEX statement must name exactly one product")
+        product = products[0]
+        if not isinstance(product, dict):
+            raise BundleError("OpenVEX product is invalid")
+        _exact_fields(product, name="OpenVEX product", required={"@id"})
+        purl = _versioned_purl(product.get("@id"), name="OpenVEX product")
+        pair = (vulnerability_id, purl)
+        if pair in seen:
+            raise BundleError("OpenVEX declaration is duplicated")
+        seen.add(pair)
+        declarations.append({"product": purl, "vulnerability": vulnerability_id})
+    declarations.sort(key=canonical_json)
+    return {
+        "declarations": declarations,
+        "document_id": document_id,
+        "document_sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def _validate_security_evidence(
+    payload: bytes, *, declarations: list[dict[str, str]]
+) -> dict[str, object]:
+    document = _json_document(payload, name="tracked security evidence")
+    _exact_fields(
+        document,
+        name="security evidence",
+        required={"schemaVersion", "python", "uv", "backports"},
+    )
+    python = document.get("python")
+    uv = document.get("uv")
+    backports = document.get("backports")
+    if (
+        type(document.get("schemaVersion")) is not int
+        or document.get("schemaVersion") != 1
+        or not isinstance(python, dict)
+        or not isinstance(uv, dict)
+    ):
+        raise BundleError("security evidence schema is invalid")
+    _exact_fields(
+        python,
+        name="security evidence Python",
+        required={"version", "upstreamImage"},
+    )
+    python_version = _present_string(
+        python.get("version"), name="security evidence Python version"
+    )
+    _present_string(python.get("upstreamImage"), name="security evidence Python image")
+    _exact_fields(
+        uv,
+        name="security evidence uv",
+        required={"version", "artifactSha256", "artifact"},
+    )
+    _present_string(uv.get("version"), name="security evidence uv version")
+    _present_string(uv.get("artifact"), name="security evidence uv artifact")
+    if not SHA256.fullmatch(str(uv.get("artifactSha256", ""))):
+        raise BundleError("security evidence uv digest is invalid")
+    if not isinstance(backports, list) or not backports:
+        raise BundleError("security evidence must contain backports")
+    declared = {
+        (str(item["vulnerability"]), str(item["product"])) for item in declarations
+    }
+    expected_product = f"pkg:generic/python@{python_version}"
+    if any(product != expected_product for _, product in declared):
+        raise BundleError("OpenVEX product does not match security evidence Python")
+    patches: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for index, raw_backport in enumerate(backports):
+        if not isinstance(raw_backport, dict):
+            raise BundleError(f"security backport {index} is invalid")
+        _exact_fields(
+            raw_backport,
+            name=f"security backport {index}",
+            required={
+                "vulnerability",
+                "upstreamCommit",
+                "path",
+                "originalSha256",
+                "patchedSha256",
+            },
+        )
+        vulnerability = _present_string(
+            raw_backport.get("vulnerability"),
+            name=f"security backport {index} vulnerability",
+        )
+        path = _present_string(
+            raw_backport.get("path"), name=f"security backport {index} path"
+        )
+        if (
+            vulnerability in seen
+            or not CVE.fullmatch(vulnerability)
+            or not COMMIT.fullmatch(str(raw_backport.get("upstreamCommit", "")))
+            or not SHA256.fullmatch(str(raw_backport.get("originalSha256", "")))
+            or not SHA256.fullmatch(str(raw_backport.get("patchedSha256", "")))
+            or not path.startswith("/usr/local/")
+            or PurePosixPath(path).as_posix() != path
+            or ".." in PurePosixPath(path).parts
+        ):
+            raise BundleError(f"security backport {index} is unsafe")
+        seen.add(vulnerability)
+        patches.append(
+            {
+                "path": path,
+                "patched_sha256": str(raw_backport["patchedSha256"]),
+                "vulnerability": vulnerability,
+            }
+        )
+    if {(item["vulnerability"], expected_product) for item in patches} != declared:
+        raise BundleError("OpenVEX declarations and security backports differ")
+    patches.sort(key=canonical_json)
+    return {
+        "document_sha256": hashlib.sha256(payload).hexdigest(),
+        "patches": patches,
+        "python_image": str(python["upstreamImage"]),
+        "python_version": python_version,
+    }
 
 
 def _validate_sbom(
@@ -769,6 +1022,102 @@ def _canonical_match(match: object) -> dict[str, object]:
     return result
 
 
+def _trusted_locations(artifact: dict[str, object], *, index: int) -> list[str]:
+    raw_locations = artifact.get("locations")
+    if not isinstance(raw_locations, list) or not raw_locations:
+        raise BundleError(
+            f"ignored Grype match {index} has no trusted artifact location"
+        )
+    locations: set[str] = set()
+    for raw_location in raw_locations:
+        if not isinstance(raw_location, dict):
+            raise BundleError(f"ignored Grype match {index} location is invalid")
+        observed = False
+        for field in ("path", "accessPath"):
+            if field not in raw_location:
+                continue
+            value = _present_string(
+                raw_location.get(field),
+                name=f"ignored Grype match {index} {field}",
+            )
+            if (
+                not value.startswith("/")
+                or PurePosixPath(value).as_posix() != value
+                or ".." in PurePosixPath(value).parts
+                or any(character in value for character in ("\0", "\n", "\r"))
+            ):
+                raise BundleError(
+                    f"ignored Grype match {index} location is not normalized"
+                )
+            try:
+                relative = PurePosixPath(value).relative_to(TRUSTED_VEX_ROOT)
+            except ValueError as exc:
+                raise BundleError(
+                    f"ignored Grype match {index} is outside /usr/local"
+                ) from exc
+            if not relative.parts:
+                raise BundleError(
+                    f"ignored Grype match {index} does not identify a runtime entry"
+                )
+            locations.add(value)
+            observed = True
+        if not observed:
+            raise BundleError(f"ignored Grype match {index} location has no path")
+    return sorted(locations)
+
+
+def _canonical_suppression(
+    raw_match: object,
+    *,
+    index: int,
+    declarations: set[tuple[str, str]],
+) -> tuple[tuple[str, str], dict[str, object]]:
+    if not isinstance(raw_match, dict):
+        raise BundleError(f"ignored Grype match {index} is invalid")
+    vulnerability = raw_match.get("vulnerability")
+    artifact = raw_match.get("artifact")
+    if not isinstance(vulnerability, dict) or not isinstance(artifact, dict):
+        raise BundleError(f"ignored Grype match {index} lacks identity")
+    match = _canonical_match(raw_match)
+    canonical_vulnerability = match["vulnerability"]
+    canonical_fix = match["fix"]
+    assert isinstance(canonical_vulnerability, dict)
+    assert isinstance(canonical_fix, dict)
+    vulnerability_id = str(canonical_vulnerability["id"])
+    severity = str(canonical_vulnerability["severity"]).lower()
+    versions = canonical_fix["versions"]
+    if severity not in {"high", "critical"}:
+        raise BundleError(f"ignored Grype match {index} is not High/Critical")
+    if (
+        canonical_fix["state"] != "fixed"
+        or not isinstance(versions, list)
+        or not versions
+    ):
+        raise BundleError(f"ignored Grype match {index} is not fixable")
+    purl = _versioned_purl(
+        artifact.get("purl"), name=f"ignored Grype match {index} product"
+    )
+    pair = (vulnerability_id, purl)
+    if pair not in declarations:
+        raise BundleError("OpenVEX suppressed an undeclared vulnerability/product pair")
+    rules = raw_match.get("appliedIgnoreRules")
+    if not isinstance(rules, list) or not rules:
+        raise BundleError(f"ignored Grype match {index} lacks applied OpenVEX rules")
+    for raw_rule in rules:
+        if not isinstance(raw_rule, dict):
+            raise BundleError(f"ignored Grype match {index} rule is invalid")
+        if raw_rule.get("namespace") != "vex" or raw_rule.get("vex-status") != "fixed":
+            raise BundleError(f"ignored Grype match {index} was not fixed by OpenVEX")
+        rule_vulnerability = raw_rule.get("vulnerability")
+        if rule_vulnerability not in {None, "", vulnerability_id}:
+            raise BundleError(
+                f"ignored Grype match {index} vulnerability is mismatched"
+            )
+    result = dict(match)
+    result["locations"] = _trusted_locations(artifact, index=index)
+    return pair, result
+
+
 def canonicalize_scan(
     *,
     raw: Path,
@@ -779,6 +1128,9 @@ def canonicalize_scan(
     database_sha256: str,
     database_built: str,
     database_schema: str,
+    vex: Path,
+    security_evidence: Path,
+    source_revision: str,
 ) -> None:
     if output.exists():
         raise BundleError(f"refusing to overwrite output: {output}")
@@ -790,17 +1142,54 @@ def canonicalize_scan(
         raise BundleError("Grype database schema is invalid")
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z", database_built):
         raise BundleError("Grype database build time is invalid")
+    if not COMMIT.fullmatch(source_revision):
+        raise BundleError("signer scan source revision is invalid")
+    vex_payload = _read_bounded(
+        vex, limit=MAX_SECURITY_DOCUMENT_BYTES, name="tracked OpenVEX"
+    )
+    vex_manifest = _validate_openvex(vex_payload)
+    declarations_list = vex_manifest["declarations"]
+    assert isinstance(declarations_list, list)
+    declarations = {
+        (str(item["vulnerability"]), str(item["product"]))
+        for item in declarations_list
+        if isinstance(item, dict)
+    }
+    evidence_payload = _read_bounded(
+        security_evidence,
+        limit=MAX_SECURITY_DOCUMENT_BYTES,
+        name="tracked security evidence",
+    )
+    evidence_manifest = _validate_security_evidence(
+        evidence_payload, declarations=declarations_list
+    )
     document = _json_document(
         _read_bounded(raw, limit=MAX_JSON_BYTES, name="raw Grype scan"),
         name="raw Grype scan",
     )
     matches = document.get("matches")
-    if not isinstance(matches, list):
-        raise BundleError("raw Grype scan lacks a matches list")
+    ignored_matches = document.get("ignoredMatches")
+    if not isinstance(matches, list) or not isinstance(ignored_matches, list):
+        raise BundleError("raw Grype scan lacks matches or ignoredMatches")
     normalized = [_canonical_match(match) for match in matches]
     normalized.sort(key=canonical_json)
     if any(left == right for left, right in pairwise(normalized)):
         raise BundleError("raw Grype scan contains a duplicate normalized match")
+    suppressions: list[dict[str, object]] = []
+    suppression_counts: Counter[tuple[str, str]] = Counter()
+    for index, raw_match in enumerate(ignored_matches):
+        pair, suppression = _canonical_suppression(
+            raw_match, index=index, declarations=declarations
+        )
+        suppression_counts[pair] += 1
+        suppressions.append(suppression)
+    if set(suppression_counts) != declarations:
+        raise BundleError("OpenVEX declaration did not match an ignored vulnerability")
+    if any(count != 1 for count in suppression_counts.values()):
+        raise BundleError(
+            "OpenVEX declaration matched multiple ignored vulnerabilities"
+        )
+    suppressions.sort(key=canonical_json)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(
         canonical_json(
@@ -815,7 +1204,15 @@ def canonicalize_scan(
                 "policy": "block-fixable-high-critical",
                 "sbom_sha256": sha256_file(sbom),
                 "scanner": {"image": scanner_image},
-                "schema": 1,
+                "schema": 2,
+                "vex": {
+                    "declarations": declarations_list,
+                    "document_id": vex_manifest["document_id"],
+                    "document_sha256": vex_manifest["document_sha256"],
+                    "security_evidence_sha256": evidence_manifest["document_sha256"],
+                    "source_revision": source_revision,
+                    "suppressions": suppressions,
+                },
             }
         )
     )
@@ -851,10 +1248,11 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
     matches = document.get("matches")
     database = document.get("database")
     scanner = document.get("scanner")
+    vex = document.get("vex")
     if (
         set(document)
-        != {"database", "matches", "policy", "sbom_sha256", "scanner", "schema"}
-        or document.get("schema") != 1
+        != {"database", "matches", "policy", "sbom_sha256", "scanner", "schema", "vex"}
+        or document.get("schema") != 2
         or document.get("policy") != "block-fixable-high-critical"
         or not SHA256.fullmatch(str(document.get("sbom_sha256", "")))
         or not isinstance(matches, list)
@@ -872,12 +1270,27 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
         or not isinstance(scanner, dict)
         or set(scanner) != {"image"}
         or not GRYPE_IMAGE.fullmatch(str(scanner.get("image", "")))
+        or not isinstance(vex, dict)
+        or set(vex)
+        != {
+            "declarations",
+            "document_id",
+            "document_sha256",
+            "security_evidence_sha256",
+            "source_revision",
+            "suppressions",
+        }
+        or not str(vex.get("document_id", "")).startswith("https://")
+        or not SHA256.fullmatch(str(vex.get("document_sha256", "")))
+        or not SHA256.fullmatch(str(vex.get("security_evidence_sha256", "")))
+        or not COMMIT.fullmatch(str(vex.get("source_revision", "")))
     ):
         raise BundleError("signer bundle Grype scan contract is invalid")
     if matches != sorted(matches, key=canonical_json):
         raise BundleError("signer bundle Grype matches are not sorted")
     if any(left == right for left, right in pairwise(matches)):
         raise BundleError("signer bundle Grype matches are duplicated")
+    blocking: list[dict[str, object]] = []
     for match in matches:
         if match != _canonical_match(match):
             raise BundleError("signer bundle Grype match is not canonical")
@@ -889,9 +1302,118 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
         severity = str(vulnerability.get("severity", "")).lower()
         versions = fix.get("versions")
         if severity in {"high", "critical"} and isinstance(versions, list) and versions:
-            raise BundleError(
-                "signer bundle scan contains a fixable High/Critical vulnerability"
+            blocking.append(match)
+    declarations_value = vex.get("declarations")
+    suppressions_value = vex.get("suppressions")
+    if not isinstance(declarations_value, list) or not declarations_value:
+        raise BundleError("signer bundle OpenVEX declarations are invalid")
+    if declarations_value != sorted(declarations_value, key=canonical_json):
+        raise BundleError("signer bundle OpenVEX declarations are not sorted")
+    declarations: set[tuple[str, str]] = set()
+    for declaration in declarations_value:
+        if not isinstance(declaration, dict) or set(declaration) != {
+            "product",
+            "vulnerability",
+        }:
+            raise BundleError("signer bundle OpenVEX declaration is invalid")
+        vulnerability = str(declaration.get("vulnerability", ""))
+        product = _versioned_purl(
+            declaration.get("product"), name="signer bundle OpenVEX product"
+        )
+        pair = (vulnerability, product)
+        if not CVE.fullmatch(vulnerability) or pair in declarations:
+            raise BundleError("signer bundle OpenVEX declaration identity is invalid")
+        declarations.add(pair)
+    if not isinstance(suppressions_value, list) or suppressions_value != sorted(
+        suppressions_value, key=canonical_json
+    ):
+        raise BundleError("signer bundle OpenVEX suppressions are invalid")
+    suppression_counts: Counter[tuple[str, str]] = Counter()
+    for suppression in suppressions_value:
+        if not isinstance(suppression, dict) or set(suppression) != {
+            "artifact",
+            "fix",
+            "locations",
+            "vulnerability",
+        }:
+            raise BundleError("signer bundle OpenVEX suppression is invalid")
+        if suppression != {
+            **_canonical_match(suppression),
+            "locations": suppression["locations"],
+        }:
+            raise BundleError("signer bundle OpenVEX suppression is not canonical")
+        artifact = suppression["artifact"]
+        vulnerability = suppression["vulnerability"]
+        fix = suppression["fix"]
+        locations = suppression["locations"]
+        assert isinstance(artifact, dict)
+        assert isinstance(vulnerability, dict)
+        assert isinstance(fix, dict)
+        if (
+            str(vulnerability.get("severity", "")).lower() not in {"high", "critical"}
+            or fix.get("state") != "fixed"
+            or not isinstance(fix.get("versions"), list)
+            or not fix["versions"]
+            or not isinstance(locations, list)
+            or not locations
+            or locations != sorted(set(locations))
+        ):
+            raise BundleError("signer bundle OpenVEX suppression is not actionable")
+        for location in locations:
+            if not isinstance(location, str):
+                raise BundleError("signer bundle OpenVEX location is invalid")
+            try:
+                relative = PurePosixPath(location).relative_to(TRUSTED_VEX_ROOT)
+            except ValueError as exc:
+                raise BundleError(
+                    "signer bundle OpenVEX location is untrusted"
+                ) from exc
+            if not relative.parts or PurePosixPath(location).as_posix() != location:
+                raise BundleError("signer bundle OpenVEX location is untrusted")
+        pair = (str(vulnerability.get("id", "")), str(artifact.get("purl", "")))
+        if pair not in declarations:
+            raise BundleError("signer bundle OpenVEX suppression is undeclared")
+        suppression_counts[pair] += 1
+        print(
+            canonical_json(
+                {
+                    "classification": "vex-fixed",
+                    "package": artifact.get("name"),
+                    "product": artifact.get("purl"),
+                    "vulnerability": vulnerability.get("id"),
+                }
+            ).decode(),
+            end="",
+        )
+    if set(suppression_counts) != declarations or any(
+        count != 1 for count in suppression_counts.values()
+    ):
+        raise BundleError("signer bundle OpenVEX coverage is not exact")
+    if blocking:
+        for match in blocking:
+            artifact = match["artifact"]
+            vulnerability = match["vulnerability"]
+            fix = match["fix"]
+            assert isinstance(artifact, dict)
+            assert isinstance(vulnerability, dict)
+            assert isinstance(fix, dict)
+            print(
+                canonical_json(
+                    {
+                        "classification": "blocked-fixable-high-critical",
+                        "fixed_versions": fix.get("versions"),
+                        "package": artifact.get("name"),
+                        "product": artifact.get("purl"),
+                        "severity": vulnerability.get("severity"),
+                        "version": artifact.get("version"),
+                        "vulnerability": vulnerability.get("id"),
+                    }
+                ).decode(),
+                end="",
             )
+        raise BundleError(
+            "signer bundle scan contains a fixable High/Critical vulnerability"
+        )
     return document
 
 
@@ -1030,6 +1552,8 @@ def attest(
     provenance: Path,
     checksums: Path,
     versions: Path,
+    vex: Path,
+    security_evidence: Path,
 ) -> None:
     for output in (metadata, provenance, checksums):
         if output.exists():
@@ -1046,6 +1570,20 @@ def attest(
     )
     scan_payload = _read_bounded(
         scan, limit=MAX_JSON_BYTES, name="signer bundle Grype scan"
+    )
+    vex_payload = _read_bounded(
+        vex, limit=MAX_SECURITY_DOCUMENT_BYTES, name="tracked OpenVEX"
+    )
+    vex_manifest = _validate_openvex(vex_payload)
+    declarations = vex_manifest["declarations"]
+    assert isinstance(declarations, list)
+    security_evidence_payload = _read_bounded(
+        security_evidence,
+        limit=MAX_SECURITY_DOCUMENT_BYTES,
+        name="tracked security evidence",
+    )
+    security_manifest = _validate_security_evidence(
+        security_evidence_payload, declarations=declarations
     )
     syft = manifest.get("syft")
     signer = manifest.get("signer")
@@ -1085,6 +1623,18 @@ def attest(
         expected_versions=expected_versions,
     )
     scan_document = _validate_scan(scan_payload)
+    scan_vex = scan_document.get("vex")
+    if not isinstance(scan_vex, dict) or scan_vex != {
+        "declarations": declarations,
+        "document_id": vex_manifest["document_id"],
+        "document_sha256": vex_manifest["document_sha256"],
+        "security_evidence_sha256": security_manifest["document_sha256"],
+        "source_revision": identity["source_revision"],
+        "suppressions": scan_vex.get("suppressions")
+        if isinstance(scan_vex, dict)
+        else None,
+    }:
+        raise BundleError("signer bundle scan is not bound to tracked OpenVEX evidence")
     grype = manifest.get("grype")
     if not isinstance(grype, dict) or not isinstance(grype.get("database"), dict):
         raise BundleError("versions manifest lacks Grype database materials")
@@ -1101,6 +1651,39 @@ def attest(
     for key, expected in expected_scan.items():
         if scan_document.get(key) != expected:
             raise BundleError(f"signer bundle scan {key} does not match versions.json")
+    python = manifest.get("python")
+    if (
+        not isinstance(python, dict)
+        or security_manifest["python_image"] != python.get("image")
+        or security_manifest["python_version"] != python.get("version")
+    ):
+        raise BundleError("security evidence does not match versions.json Python")
+    artifact_entries = _artifact_entry_documents(artifact)
+    for path, expected_digest in (
+        (OPENVEX_PATH, vex_manifest["document_sha256"]),
+        (SECURITY_EVIDENCE_PATH, security_manifest["document_sha256"]),
+    ):
+        entry = artifact_entries.get(path)
+        if (
+            not isinstance(entry, dict)
+            or entry.get("type") != "file"
+            or entry.get("sha256") != expected_digest
+        ):
+            raise BundleError(f"standalone signer rootfs does not bind {path}")
+    patches = security_manifest["patches"]
+    assert isinstance(patches, list)
+    for patch in patches:
+        assert isinstance(patch, dict)
+        path = str(patch["path"]).lstrip("/")
+        entry = artifact_entries.get(path)
+        if (
+            not isinstance(entry, dict)
+            or entry.get("type") != "file"
+            or entry.get("sha256") != patch["patched_sha256"]
+        ):
+            raise BundleError(
+                f"standalone signer rootfs lacks patched bytes for {patch['vulnerability']}"
+            )
     artifact_digest = str(verified["artifact_sha256"])
     sbom_digest = hashlib.sha256(sbom_payload).hexdigest()
     scan_digest = hashlib.sha256(scan_payload).hexdigest()
@@ -1114,7 +1697,12 @@ def attest(
                 },
                 "internalParameters": {},
                 "resolvedDependencies": [
-                    *_materials(manifest, versions),
+                    *_materials(
+                        manifest,
+                        versions,
+                        vex=vex,
+                        security_evidence=security_evidence,
+                    ),
                 ],
             },
             "runDetails": {
@@ -1146,7 +1734,9 @@ def attest(
         "sbom_sha256": sbom_digest,
         "scan": scan.name,
         "scan_sha256": scan_digest,
-        "schema": 1,
+        "openvex_sha256": vex_manifest["document_sha256"],
+        "security_evidence_sha256": security_manifest["document_sha256"],
+        "schema": 2,
         "signer_version": identity["signer_version"],
         "source_revision": identity["source_revision"],
     }
@@ -1161,7 +1751,13 @@ def attest(
         output.chmod(0o444)
 
 
-def _materials(manifest: dict[str, object], path: Path) -> list[dict[str, object]]:
+def _materials(
+    manifest: dict[str, object],
+    path: Path,
+    *,
+    vex: Path,
+    security_evidence: Path,
+) -> list[dict[str, object]]:
     signer = manifest.get("signer")
     python = manifest.get("python")
     syft = manifest.get("syft")
@@ -1177,6 +1773,14 @@ def _materials(manifest: dict[str, object], path: Path) -> list[dict[str, object
         {
             "digest": {"sha256": sha256_file(path)},
             "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#versions.json",
+        },
+        {
+            "digest": {"sha256": sha256_file(vex)},
+            "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#security/openvex.json",
+        },
+        {
+            "digest": {"sha256": sha256_file(security_evidence)},
+            "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#security/evidence.json",
         },
         {
             "digest": _image_digest(str(python.get("image", ""))),
@@ -1258,6 +1862,9 @@ def main() -> None:
     canonical_scan_parser.add_argument("--database-sha256", required=True)
     canonical_scan_parser.add_argument("--database-built", required=True)
     canonical_scan_parser.add_argument("--database-schema", required=True)
+    canonical_scan_parser.add_argument("--vex", type=Path, required=True)
+    canonical_scan_parser.add_argument("--security-evidence", type=Path, required=True)
+    canonical_scan_parser.add_argument("--source-revision", required=True)
     fixture_parser = commands.add_parser("validate-fixable-fixture")
     fixture_parser.add_argument("--raw", type=Path, required=True)
     compare_sources_parser = commands.add_parser("compare-sources")
@@ -1275,6 +1882,8 @@ def main() -> None:
         "provenance",
         "checksums",
         "versions",
+        "vex",
+        "security-evidence",
     ):
         attest_parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
@@ -1315,11 +1924,16 @@ def main() -> None:
                 database_sha256=args.database_sha256,
                 database_built=args.database_built,
                 database_schema=args.database_schema,
+                vex=args.vex,
+                security_evidence=args.security_evidence,
+                source_revision=args.source_revision,
             )
         elif args.command == "validate-fixable-fixture":
             validate_fixable_fixture(args.raw)
         elif args.command == "compare-sources":
-            print(canonical_json(compare_sources(args.left, args.right)).decode(), end="")
+            print(
+                canonical_json(compare_sources(args.left, args.right)).decode(), end=""
+            )
         elif args.command == "compare-artifacts":
             print(
                 canonical_json(compare_artifacts(args.left, args.right)).decode(),
@@ -1334,6 +1948,8 @@ def main() -> None:
                 provenance=args.provenance,
                 checksums=args.checksums,
                 versions=args.versions,
+                vex=args.vex,
+                security_evidence=args.security_evidence,
             )
     except (BundleError, OSError, tarfile.TarError) as exc:
         raise SystemExit(f"signer-bundle: {exc}") from exc
