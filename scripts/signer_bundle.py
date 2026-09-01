@@ -23,6 +23,7 @@ MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 MAX_IDENTITY_BYTES = 16 * 1024
 EXCLUDED_ROOTS = {"dev", "proc", "run", "sys", "tmp"}
+NONSEMANTIC_PREFIXES = {("var", "log")}
 MANIFEST_PATH = "usr/share/inator3000/signer-runtime/rootfs-manifest.json"
 IDENTITY_PATH = "usr/share/inator3000/signer-runtime/bundle-identity.json"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -109,6 +110,11 @@ def _safe_path(value: str) -> str:
     return "/".join(parts)
 
 
+def _has_prefix(path: str, prefixes: set[tuple[str, ...]]) -> bool:
+    parts = PurePosixPath(path).parts
+    return any(parts[: len(prefix)] == prefix for prefix in prefixes)
+
+
 def _safe_symlink(path: str, target: str) -> str:
     if (
         not target
@@ -151,12 +157,18 @@ def _read_member(archive: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     return payload
 
 
-def _collect(archive: tarfile.TarFile) -> tuple[dict[str, Entry], int]:
+def _collect(
+    archive: tarfile.TarFile, *, include_nonsemantic: bool = False
+) -> tuple[dict[str, Entry], int]:
     entries: dict[str, Entry] = {}
     total = 0
     for member in archive:
         path = _safe_path(member.name.rstrip("/"))
-        if path == ".dockerenv" or PurePosixPath(path).parts[0] in EXCLUDED_ROOTS:
+        if (
+            path == ".dockerenv"
+            or PurePosixPath(path).parts[0] in EXCLUDED_ROOTS
+            or (not include_nonsemantic and _has_prefix(path, NONSEMANTIC_PREFIXES))
+        ):
             continue
         if path in entries or path in {MANIFEST_PATH, IDENTITY_PATH}:
             raise BundleError(f"duplicate or reserved archive path: {path}")
@@ -446,6 +458,105 @@ def build(
     result = verify(artifact)
     result["sbom_sha256"] = sha256_file(sbom)
     return result
+
+
+def _entry_documents(source: Path) -> dict[str, dict[str, object]]:
+    if source.is_symlink() or not source.is_file():
+        raise BundleError("rootfs source is not a regular file")
+    with tarfile.open(source, "r:") as archive:
+        entries, _ = _collect(archive, include_nonsemantic=True)
+    return {path: entry.manifest() for path, entry in entries.items()}
+
+
+def _diagnose_entry_differences(
+    left: dict[str, dict[str, object]],
+    right: dict[str, dict[str, object]],
+) -> tuple[int, int]:
+    differences = [
+        path for path in sorted(set(left) | set(right)) if left.get(path) != right.get(path)
+    ]
+    for path in differences[:64]:
+        excluded = _has_prefix(path, NONSEMANTIC_PREFIXES)
+        print(
+            "signer-rootfs-difference="
+            + canonical_json(
+                {
+                    "classification": (
+                        "excluded-nonsemantic" if excluded else "semantic"
+                    ),
+                    "left": left.get(path),
+                    "path": path,
+                    "right": right.get(path),
+                }
+            )
+            .decode("utf-8")
+            .rstrip("\n")
+        )
+    if len(differences) > 64:
+        print(f"signer-rootfs-differences-omitted={len(differences) - 64}")
+    # Count semantic differences beyond the bounded diagnostics too.
+    semantic = sum(
+        not _has_prefix(path, NONSEMANTIC_PREFIXES) for path in differences
+    )
+    return len(differences), semantic
+
+
+def compare_sources(left: Path, right: Path) -> dict[str, int]:
+    """Prove two image exports differ only in explicitly disposable state.
+
+    Diagnostics contain paths, normalized modes, sizes and digests, never file
+    payloads. The comparison therefore identifies runner nondeterminism without
+    copying log contents or other source bytes into Actions output.
+    """
+
+    left_entries = _entry_documents(left)
+    right_entries = _entry_documents(right)
+    differences, semantic = _diagnose_entry_differences(left_entries, right_entries)
+    if semantic:
+        raise BundleError(
+            f"rootfs exports contain {semantic} semantic file-tree differences"
+        )
+    return {"excluded_differences": differences, "semantic_differences": semantic}
+
+
+def _artifact_entry_documents(artifact: Path) -> dict[str, dict[str, object]]:
+    verify(artifact)
+    with tarfile.open(artifact, "r:gz") as archive:
+        try:
+            manifest = archive.getmember(MANIFEST_PATH)
+        except KeyError as exc:
+            raise BundleError("bundle rootfs manifest is missing") from exc
+        payload = _read_member(archive, manifest)
+    document = _strict_json(payload, name="rootfs manifest")
+    entries = document.get("entries")
+    if not isinstance(entries, list):
+        raise BundleError("rootfs manifest entries are invalid")
+    result: dict[str, dict[str, object]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise BundleError("rootfs manifest entry is invalid")
+        path = str(entry["path"])
+        if path in result:
+            raise BundleError("rootfs manifest path is duplicated")
+        result[path] = entry
+    return result
+
+
+def compare_artifacts(left: Path, right: Path) -> dict[str, object]:
+    verify(left)
+    verify(right)
+    left_digest = sha256_file(left)
+    right_digest = sha256_file(right)
+    if left_digest == right_digest:
+        return {"equal": True, "sha256": left_digest}
+    print(f"signer-bundle-left-sha256={left_digest}")
+    print(f"signer-bundle-right-sha256={right_digest}")
+    left_entries = _artifact_entry_documents(left)
+    right_entries = _artifact_entry_documents(right)
+    differences, _ = _diagnose_entry_differences(left_entries, right_entries)
+    raise BundleError(
+        f"normalized signer bundles differ at {differences} manifest paths"
+    )
 
 
 def _json_document(
@@ -1146,6 +1257,12 @@ def main() -> None:
     canonical_scan_parser.add_argument("--database-schema", required=True)
     fixture_parser = commands.add_parser("validate-fixable-fixture")
     fixture_parser.add_argument("--raw", type=Path, required=True)
+    compare_sources_parser = commands.add_parser("compare-sources")
+    compare_sources_parser.add_argument("--left", type=Path, required=True)
+    compare_sources_parser.add_argument("--right", type=Path, required=True)
+    compare_artifacts_parser = commands.add_parser("compare-artifacts")
+    compare_artifacts_parser.add_argument("--left", type=Path, required=True)
+    compare_artifacts_parser.add_argument("--right", type=Path, required=True)
     attest_parser = commands.add_parser("attest")
     for name in (
         "artifact",
@@ -1198,6 +1315,13 @@ def main() -> None:
             )
         elif args.command == "validate-fixable-fixture":
             validate_fixable_fixture(args.raw)
+        elif args.command == "compare-sources":
+            print(canonical_json(compare_sources(args.left, args.right)).decode(), end="")
+        elif args.command == "compare-artifacts":
+            print(
+                canonical_json(compare_artifacts(args.left, args.right)).decode(),
+                end="",
+            )
         else:
             attest(
                 artifact=args.artifact,

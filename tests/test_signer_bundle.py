@@ -5,6 +5,7 @@ import json
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -15,6 +16,8 @@ from scripts.signer_bundle import (
     build,
     canonicalize_sbom,
     canonicalize_scan,
+    compare_artifacts,
+    compare_sources,
     validate_fixable_fixture,
     verify,
 )
@@ -52,7 +55,13 @@ def add_file(
     archive.addfile(info, io.BytesIO(payload))
 
 
-def source_tar(path: Path, *, reverse: bool = False) -> None:
+def source_tar(
+    path: Path,
+    *,
+    reverse: bool = False,
+    log_payload: bytes = b"apt log generated at build time",
+    certificate_payload: bytes = b"certificate",
+) -> None:
     members = [
         (
             "var/lib/dpkg/status",
@@ -65,7 +74,8 @@ def source_tar(path: Path, *, reverse: bool = False) -> None:
             0o644,
         ),
         ("usr/local/bin/python3.14", b"portable-python", 0o755),
-        ("etc/ssl/certs/ca-certificates.crt", b"certificate", 0o644),
+        ("etc/ssl/certs/ca-certificates.crt", certificate_payload, 0o644),
+        ("var/log/dpkg.log", log_payload, 0o644),
         ("tmp/ignored", b"runtime-state", 0o666),
     ]
     if reverse:
@@ -229,6 +239,7 @@ class SignerBundleTests(unittest.TestCase):
                 names = archive.getnames()
                 self.assertEqual(names, sorted(names))
                 self.assertNotIn("tmp/ignored", names)
+                self.assertNotIn("var/log/dpkg.log", names)
                 executable = archive.getmember("usr/local/bin/python3.14")
                 data = archive.getmember("etc/ssl/certs/ca-certificates.crt")
                 self.assertEqual(executable.mode, 0o555)
@@ -239,6 +250,64 @@ class SignerBundleTests(unittest.TestCase):
             }
             self.assertIn(("libssl3t64", "3.5.7-1"), packages)
             self.assertIn(("demo", "1.0"), packages)
+
+    def test_only_nonsemantic_build_logs_may_vary_between_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first_source = root / "first.tar"
+            second_source = root / "second.tar"
+            source_tar(first_source, log_payload=b"first build timestamp and output")
+            source_tar(second_source, log_payload=b"second build timestamp and output")
+
+            diagnostics = io.StringIO()
+            with redirect_stdout(diagnostics):
+                comparison = compare_sources(first_source, second_source)
+            self.assertEqual(
+                comparison,
+                {"excluded_differences": 1, "semantic_differences": 0},
+            )
+            output = diagnostics.getvalue()
+            self.assertIn('"classification":"excluded-nonsemantic"', output)
+            self.assertIn('"path":"var/log/dpkg.log"', output)
+            self.assertNotIn("first build timestamp", output)
+            self.assertNotIn("second build timestamp", output)
+
+            first, _ = self.build(root, first_source, "first-logs")
+            second, _ = self.build(root, second_source, "second-logs")
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertTrue(compare_artifacts(first, second)["equal"])
+
+    def test_semantic_export_difference_fails_with_digest_only_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first_source = root / "first.tar"
+            second_source = root / "second.tar"
+            source_tar(first_source, certificate_payload=b"first certificate payload")
+            source_tar(second_source, certificate_payload=b"second certificate payload")
+
+            diagnostics = io.StringIO()
+            with redirect_stdout(diagnostics), self.assertRaisesRegex(
+                BundleError, "semantic file-tree differences"
+            ):
+                compare_sources(first_source, second_source)
+            output = diagnostics.getvalue()
+            self.assertIn('"classification":"semantic"', output)
+            self.assertIn('"path":"etc/ssl/certs/ca-certificates.crt"', output)
+            self.assertNotIn("first certificate payload", output)
+            self.assertNotIn("second certificate payload", output)
+
+            first, _ = self.build(root, first_source, "first-semantic")
+            second, _ = self.build(root, second_source, "second-semantic")
+            diagnostics = io.StringIO()
+            with redirect_stdout(diagnostics), self.assertRaisesRegex(
+                BundleError, "normalized signer bundles differ"
+            ):
+                compare_artifacts(first, second)
+            output = diagnostics.getvalue()
+            self.assertIn("signer-bundle-left-sha256=", output)
+            self.assertIn('"path":"etc/ssl/certs/ca-certificates.crt"', output)
+            self.assertNotIn("first certificate payload", output)
+            self.assertNotIn("second certificate payload", output)
 
     def test_hostile_source_nodes_are_rejected(self) -> None:
         cases = (

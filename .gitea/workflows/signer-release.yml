@@ -165,6 +165,11 @@ jobs:
           docker create --name "${second}" "${SIGNER_SECOND_IMAGE_ID}" >/dev/null
           docker export --output "${SIGNER_BUNDLE_ROOT}/rootfs-a.tar" "${first}"
           docker export --output "${SIGNER_BUNDLE_ROOT}/rootfs-b.tar" "${second}"
+          scripts/run_signer_bundle_tool.sh \
+            "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \
+            compare-sources \
+            --left /bundle/rootfs-a.tar \
+            --right /bundle/rootfs-b.tar
           for suffix in a b; do
             scripts/run_signer_bundle_tool.sh \
               "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \
@@ -176,12 +181,20 @@ jobs:
               --signer-version "${SIGNER_VERSION}" \
               --agent-kit-revision "${SIGNER_AGENT_KIT_REVISION}" >/dev/null
           done
-          cmp --silent \
-            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs-a.tar.gz" \
-            "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs-b.tar.gz"
-          cmp --silent \
-            "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-a.spdx.json" \
-            "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-b.spdx.json"
+          scripts/run_signer_bundle_tool.sh \
+            "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \
+            compare-artifacts \
+            --left /bundle/inator-signer-rootfs-a.tar.gz \
+            --right /bundle/inator-signer-rootfs-b.tar.gz
+          if ! cmp --silent \
+              "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-a.spdx.json" \
+              "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-b.spdx.json"; then
+            sha256sum \
+              "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-a.spdx.json" \
+              "${SIGNER_BUNDLE_ROOT}/internal-rootfs-inventory-b.spdx.json"
+            echo "normalized internal rootfs inventories differ" >&2
+            exit 1
+          fi
           mv "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs-a.tar.gz" \
             "${SIGNER_BUNDLE_ROOT}/inator-signer-rootfs.tar.gz"
           rm -f -- \
