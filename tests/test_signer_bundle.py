@@ -270,6 +270,7 @@ class SignerBundleTests(unittest.TestCase):
                         "image": "python:3.14@sha256:" + "3" * 64,
                         "version": "3.14.6",
                     },
+                    "uv": {"sha256": "4" * 64, "version": "1.0.0"},
                     "openssl": {"debianVersion": OPENSSL_VERSION},
                     "signer": {
                         name: {

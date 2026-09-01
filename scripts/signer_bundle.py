@@ -823,9 +823,11 @@ def _validate_security_evidence(
             or not COMMIT.fullmatch(str(raw_backport.get("upstreamCommit", "")))
             or not SHA256.fullmatch(str(raw_backport.get("originalSha256", "")))
             or not SHA256.fullmatch(str(raw_backport.get("patchedSha256", "")))
+            or raw_backport.get("originalSha256") == raw_backport.get("patchedSha256")
             or not path.startswith("/usr/local/")
             or PurePosixPath(path).as_posix() != path
             or ".." in PurePosixPath(path).parts
+            or any(character in path for character in ("\0", "\n", "\r", "\\"))
         ):
             raise BundleError(f"security backport {index} is unsafe")
         seen.add(vulnerability)
@@ -844,6 +846,8 @@ def _validate_security_evidence(
         "patches": patches,
         "python_image": str(python["upstreamImage"]),
         "python_version": python_version,
+        "uv_sha256": str(uv["artifactSha256"]),
+        "uv_version": str(uv["version"]),
     }
 
 
@@ -1652,12 +1656,16 @@ def attest(
         if scan_document.get(key) != expected:
             raise BundleError(f"signer bundle scan {key} does not match versions.json")
     python = manifest.get("python")
+    uv = manifest.get("uv")
     if (
         not isinstance(python, dict)
+        or not isinstance(uv, dict)
         or security_manifest["python_image"] != python.get("image")
         or security_manifest["python_version"] != python.get("version")
+        or security_manifest["uv_sha256"] != uv.get("sha256")
+        or security_manifest["uv_version"] != uv.get("version")
     ):
-        raise BundleError("security evidence does not match versions.json Python")
+        raise BundleError("security evidence does not match versions.json")
     artifact_entries = _artifact_entry_documents(artifact)
     for path, expected_digest in (
         (OPENVEX_PATH, vex_manifest["document_sha256"]),
