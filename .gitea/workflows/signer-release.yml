@@ -29,7 +29,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
-          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.GITEA_RELEASE_AUDIT_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
@@ -234,7 +234,7 @@ jobs:
       - name: Publish and reread the immutable six-file package
         shell: bash
         env:
-          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.GITEA_RELEASE_AUDIT_TOKEN }}
           GITEA_PACKAGE_USER: ${{ secrets.REGISTRY_USER }}
           GITEA_PACKAGE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
           RELEASE_REF: ${{ gitea.ref }}
