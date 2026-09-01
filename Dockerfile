@@ -182,6 +182,7 @@ RUN set -eu; \
     find /usr/local/lib/python3.14 -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
     addgroup --system --gid 10002 signer; \
     adduser --system --uid 10002 --ingroup signer --no-create-home signer; \
+    rm -f /var/cache/ldconfig/aux-cache; \
     ! python -m pip --version
 
 USER 10002:10002

@@ -36,6 +36,7 @@ docker run --rm --entrypoint python "${image}" -c \
 docker run --rm --entrypoint sh "${image}" -ec '
   test "$(id -u)" = 10002
   test "$(id -g)" = 10002
+  test ! -e /var/cache/ldconfig/aux-cache
   ! command -v pip
   ! command -v pip3
   ! command -v uv

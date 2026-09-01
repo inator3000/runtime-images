@@ -24,6 +24,7 @@ MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 MAX_IDENTITY_BYTES = 16 * 1024
 EXCLUDED_ROOTS = {"dev", "proc", "run", "sys", "tmp"}
 NONSEMANTIC_PREFIXES = {("var", "log")}
+FORBIDDEN_PATHS = {"var/cache/ldconfig/aux-cache"}
 MANIFEST_PATH = "usr/share/inator3000/signer-runtime/rootfs-manifest.json"
 IDENTITY_PATH = "usr/share/inator3000/signer-runtime/bundle-identity.json"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -164,6 +165,8 @@ def _collect(
     total = 0
     for member in archive:
         path = _safe_path(member.name.rstrip("/"))
+        if path in FORBIDDEN_PATHS:
+            raise BundleError(f"generated runtime cache is present: {path}")
         if (
             path == ".dockerenv"
             or PurePosixPath(path).parts[0] in EXCLUDED_ROOTS

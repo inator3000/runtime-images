@@ -61,6 +61,7 @@ def source_tar(
     reverse: bool = False,
     log_payload: bytes = b"apt log generated at build time",
     certificate_payload: bytes = b"certificate",
+    ldconfig_cache_payload: bytes | None = None,
 ) -> None:
     members = [
         (
@@ -78,6 +79,14 @@ def source_tar(
         ("var/log/dpkg.log", log_payload, 0o644),
         ("tmp/ignored", b"runtime-state", 0o666),
     ]
+    if ldconfig_cache_payload is not None:
+        members.append(
+            (
+                "var/cache/ldconfig/aux-cache",
+                ldconfig_cache_payload,
+                0o444,
+            )
+        )
     if reverse:
         members.reverse()
     with tarfile.open(path, "w") as archive:
@@ -276,6 +285,18 @@ class SignerBundleTests(unittest.TestCase):
             second, _ = self.build(root, second_source, "second-logs")
             self.assertEqual(first.read_bytes(), second.read_bytes())
             self.assertTrue(compare_artifacts(first, second)["equal"])
+
+    def test_generated_ldconfig_cache_must_be_removed_before_bundling(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source, ldconfig_cache_payload=b"inode-dependent cache")
+
+            with self.assertRaisesRegex(
+                BundleError,
+                "generated runtime cache is present: var/cache/ldconfig/aux-cache",
+            ):
+                self.build(root, source, "ldconfig-cache")
 
     def test_semantic_export_difference_fails_with_digest_only_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
