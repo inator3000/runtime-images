@@ -44,10 +44,11 @@ tag and the complete reviewed `signer-*` protection rule, then hermetically
 refetches the tag at the event commit. It repeats both checks immediately
 before immutable package publication.
 
-`GITEA_RELEASE_AUDIT_TOKEN` is a separate read-only API credential. Its token
-scope is only `read:repository`, but Gitea requires its account to be an owner
-or repository-admin collaborator to list tag-protection rules. It has no
-package, push or write scope; registry credentials remain separate.
+`RELEASE_AUTHORITY_AUDIT_TOKEN` supplies a separate read-only API credential to
+the verifier's `GITEA_RELEASE_AUDIT_TOKEN` process environment. Its token scope
+is only `read:repository`, but Gitea requires its account to be an owner or
+repository-admin collaborator to list tag-protection rules. It has no package,
+push or write scope; registry credentials remain separate.
 
 `inator-release` must resolve to a newly booted one-shot VM with an empty Docker
 containerd image store. Its controller supplies and independently validates the
