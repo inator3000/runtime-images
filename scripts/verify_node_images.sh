@@ -38,6 +38,18 @@ assert_common_node_labels "${node_runtime_image}"
 assert_common_node_labels "${node_builder_image}"
 assert_common_node_labels "${python_node_runtime_image}"
 
+for image in "${node_runtime_image}" "${node_builder_image}"; do
+  [ "$(label "${image}" ai.misaka.inator.debian.security-upgrades)" = \
+    "${NODE_DEBIAN_SECURITY_UPGRADES}" ]
+  docker run --rm --entrypoint sh "${image}" -ec '
+    version_format="$1"
+    shift
+    for spec in "$@"; do
+      test "$(dpkg-query -W -f="${version_format}" "${spec%%=*}")" = "${spec#*=}"
+    done
+  ' sh '${Version}' ${NODE_DEBIAN_SECURITY_UPGRADES//,/ }
+done
+
 [ "$(label "${node_runtime_image}" org.opencontainers.image.version)" = \
   "${NODE_RUNTIME_VERSION}" ]
 [ "$(label "${node_runtime_image}" ai.misaka.inator.runtime.kind)" = \

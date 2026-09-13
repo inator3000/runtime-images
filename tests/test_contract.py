@@ -49,6 +49,10 @@ class RuntimeImageContractTests(unittest.TestCase):
             "libc-bin=2.41-12+deb13u4,libsqlite3-0=3.46.1-7+deb13u2,"
             "gzip=1.13-1+deb13u1,libpcre2-8-0=10.46-1~deb13u2",
         )
+        self.assertEqual(
+            resolved["NODE_DEBIAN_SECURITY_UPGRADES"],
+            "libpcre2-8-0=10.42-1+deb12u1",
+        )
         self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r3")
         self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r3")
         self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r3")

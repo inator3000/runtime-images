@@ -23,9 +23,11 @@ installs the exact Debian security builds listed under `debianSecurity`
 (`perl-base`, `libc6`/`libc-bin`, `libsqlite3-0`, `gzip`, `libpcre2-8-0`) over
 the upstream slim image, verifies every installed version, and records the
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
-label; the hybrid `python-node-runtime` inherits and re-verifies it. A new
-fixable High/Critical finding in one of those packages is remediated by
-bumping its version there and cutting the next Python and Node revisions.
+label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
+targets do the same for their Debian 12 base with `node.debianSecurity`
+(`libpcre2-8-0`). A new fixable High/Critical finding in one of those packages
+is remediated by bumping its version there and cutting the next Python and
+Node revisions.
 
 `versions.json` is the single release manifest. A release is authorized only by
 the matching protected Git tag: `python-<python-version>-r<revision>` for Python or

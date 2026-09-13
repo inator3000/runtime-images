@@ -29,6 +29,24 @@ DEBIAN_SECURITY_PACKAGES = (
     "gzip",
     "libpcre2-8-0",
 )
+# The Node images stay on the upstream Debian 12 slim base and get the same
+# treatment for the packages Grype flags there.
+NODE_DEBIAN_SECURITY_PACKAGES = ("libpcre2-8-0",)
+
+
+def _security_upgrades(
+    document: object, *, name: str, packages: tuple[str, ...]
+) -> dict[str, str]:
+    if not isinstance(document, dict) or set(document) != set(packages):
+        raise SystemExit(f"{name} must define exactly " + ", ".join(packages))
+    for package in packages:
+        if not DEBIAN_VERSION.fullmatch(str(document.get(package, ""))):
+            raise SystemExit(f"{name}.{package} must be an exact Debian version")
+    return {package: str(document[package]) for package in packages}
+
+
+def _upgrade_list(upgrades: dict[str, str]) -> str:
+    return ",".join(f"{package}={version}" for package, version in upgrades.items())
 NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
@@ -119,21 +137,18 @@ def load() -> dict[str, object]:
         raise SystemExit("uv.sha256 must be a full lowercase digest")
     if not DEBIAN_VERSION.fullmatch(str(openssl.get("debianVersion", ""))):
         raise SystemExit("openssl.debianVersion must be an exact Debian version")
-    debian_security = document.get("debianSecurity")
-    if not isinstance(debian_security, dict) or set(debian_security) != set(
-        DEBIAN_SECURITY_PACKAGES
-    ):
-        raise SystemExit(
-            "debianSecurity must define exactly "
-            + ", ".join(DEBIAN_SECURITY_PACKAGES)
-        )
-    for package in DEBIAN_SECURITY_PACKAGES:
-        if not DEBIAN_VERSION.fullmatch(str(debian_security.get(package, ""))):
-            raise SystemExit(
-                f"debianSecurity.{package} must be an exact Debian version"
-            )
+    debian_security = _security_upgrades(
+        document.get("debianSecurity"),
+        name="debianSecurity",
+        packages=DEBIAN_SECURITY_PACKAGES,
+    )
     if debian_security["libc6"] != debian_security["libc-bin"]:
         raise SystemExit("debianSecurity libc6 and libc-bin must share one version")
+    _security_upgrades(
+        node.get("debianSecurity"),
+        name="node.debianSecurity",
+        packages=NODE_DEBIAN_SECURITY_PACKAGES,
+    )
     revision = document.get("revision")
     if not isinstance(revision, int) or revision < 1:
         raise SystemExit("revision must be a positive integer")
@@ -330,9 +345,19 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "UV_VERSION": uv_version,
         "UV_SHA256": uv_sha256,
         "OPENSSL_DEBIAN_VERSION": str(openssl["debianVersion"]),
-        "DEBIAN_SECURITY_UPGRADES": ",".join(
-            f"{package}={debian_security[package]}"
-            for package in DEBIAN_SECURITY_PACKAGES
+        "DEBIAN_SECURITY_UPGRADES": _upgrade_list(
+            _security_upgrades(
+                debian_security,
+                name="debianSecurity",
+                packages=DEBIAN_SECURITY_PACKAGES,
+            )
+        ),
+        "NODE_DEBIAN_SECURITY_UPGRADES": _upgrade_list(
+            _security_upgrades(
+                node["debianSecurity"],
+                name="node.debianSecurity",
+                packages=NODE_DEBIAN_SECURITY_PACKAGES,
+            )
         ),
         "SECURITY_EVIDENCE_SHA256": evidence_sha256,
         "BASE_REVISION": revision,

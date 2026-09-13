@@ -153,6 +153,7 @@ jobs:
             --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
             --build-arg "NODE_CA_BUNDLE_SHA256=${NODE_CA_BUNDLE_SHA256}"
             --build-arg "NODE_SECURITY_EVIDENCE_SHA256=${NODE_SECURITY_EVIDENCE_SHA256}"
+            --build-arg "NODE_DEBIAN_SECURITY_UPGRADES=${NODE_DEBIAN_SECURITY_UPGRADES}"
           )
           docker build \
             --target node-runtime \
@@ -565,6 +566,7 @@ jobs:
             --build-arg "NODE_OPENSSL_VERSION=${NODE_OPENSSL_VERSION}"
             --build-arg "NODE_CA_BUNDLE_SHA256=${NODE_CA_BUNDLE_SHA256}"
             --build-arg "NODE_SECURITY_EVIDENCE_SHA256=${NODE_SECURITY_EVIDENCE_SHA256}"
+            --build-arg "NODE_DEBIAN_SECURITY_UPGRADES=${NODE_DEBIAN_SECURITY_UPGRADES}"
           )
           docker build --target node-runtime "${common[@]}" \
             --build-arg "NODE_RUNTIME_VERSION=${NODE_RUNTIME_VERSION}" \

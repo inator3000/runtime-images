@@ -208,6 +208,8 @@ ARG NODE_UPSTREAM_NPM_VERSION=10.9.8
 ARG NODE_OPENSSL_VERSION=3.5.7
 ARG NODE_CA_BUNDLE_SHA256
 ARG NODE_SECURITY_EVIDENCE_SHA256
+# Exact Debian 12 security builds installed over the upstream Node slim image.
+ARG NODE_DEBIAN_SECURITY_UPGRADES=libpcre2-8-0=10.42-1+deb12u1
 
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
@@ -216,7 +218,8 @@ LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtim
       ai.misaka.inator.node.upstream-npm.version="${NODE_UPSTREAM_NPM_VERSION}" \
       ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
       ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
-      ai.misaka.inator.security.evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}"
+      ai.misaka.inator.security.evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}" \
+      ai.misaka.inator.debian.security-upgrades="${NODE_DEBIAN_SECURITY_UPGRADES}"
 
 COPY --link=true --from=python-base \
      /etc/ssl/certs/ca-certificates.crt \
@@ -227,6 +230,17 @@ RUN set -eu; \
     test -n "${IMAGE_REVISION}"; \
     test -n "${NODE_CA_BUNDLE_SHA256}"; \
     test -n "${NODE_SECURITY_EVIDENCE_SHA256}"; \
+    test -n "${NODE_DEBIAN_SECURITY_UPGRADES}"; \
+    security_upgrades="$(printf '%s' "${NODE_DEBIAN_SECURITY_UPGRADES}" | tr ',' ' ')"; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      --only-upgrade \
+      --no-install-recommends \
+      ${security_upgrades}; \
+    for spec in ${security_upgrades}; do \
+      test "$(dpkg-query -W -f='${Version}' "${spec%%=*}")" = "${spec#*=}"; \
+    done; \
+    rm -rf /var/lib/apt/lists/*; \
     test "$(node --version)" = "v${NODE_VERSION}"; \
     test "$(npm --version)" = "${NODE_UPSTREAM_NPM_VERSION}"; \
     test "$(node -p 'process.versions.openssl')" = "${NODE_OPENSSL_VERSION}"; \
