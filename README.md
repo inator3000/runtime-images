@@ -42,34 +42,43 @@ through an existing discovery tag.
 Pull requests and `main` build, verify and scan all five non-signer image targets
 on the persistent `inator-dev` runner. That job is deliberately credential-free:
 it receives no registry, Cosign, source or authority secret and cannot publish.
-Python and Node tag pushes rebuild the relevant candidates on `inator-release`.
-Signer tags build the standalone signer rootfs on `inator-dev`, using the same
-registry credentials already used by the fleet. There is no manual-dispatch
-publication workflow.
+Python and Node tag pushes rebuild the relevant candidates in the separate
+`publish` job. Signer tags build the standalone signer rootfs on `inator-dev`,
+using the same registry credentials already used by the fleet. There is no
+manual-dispatch publication workflow.
 
-Gitea does not currently populate `gitea.ref_protected` for tag-push events.
-The signer workflow therefore fails closed on a live API reread of the exact
-tag and the complete reviewed `signer-*` protection rule, then hermetically
-refetches the tag at the event commit. It repeats both checks immediately
-before immutable package publication.
+Gitea 1.27 hardcodes `gitea.ref_protected` to `false` for every event. Both tag
+workflows therefore fail closed on a live API reread of the exact tag and the
+complete reviewed protection rule (`python-*`, `node-*` or `signer-*`), then
+hermetically refetch the tag at the event commit, and only then accept the
+event as a protected tag push. The Python and Node workflow repeats both checks
+immediately before staged publication and again before immutable promotion.
 
 `RELEASE_AUTHORITY_AUDIT_TOKEN` supplies a separate read-only API credential to
-the verifier's `GITEA_RELEASE_AUDIT_TOKEN` process environment. Its token scope
+the verifier's `GITEA_RELEASE_AUDIT_TOKEN` process environment and to the
+hermetic source and `ci-kit` refetches of both tag workflows. Its token scope
 is only `read:repository`, but Gitea requires its account to be an owner or
 repository-admin collaborator to list tag-protection rules. It has no package,
 push or write scope; registry credentials remain separate.
 
-`inator-release` must resolve to a newly booted one-shot VM with an empty Docker
-containerd image store. Its controller supplies and independently validates the
-`INATOR_RELEASE_*` lifecycle evidence, revokes the ephemeral runner registration,
-and destroys the VM and disk after success, failure, cancellation or timeout.
+Temporary release boundary, in force since the r3 Python and r2 Node revisions:
+the `inator-release` controller is not provisioned yet, so the `publish` job
+runs on the persistent `inator-dev` runner, the same boundary that already
+publishes signer releases. Its runner evidence records `runner=inator-dev` and
+`disposable=0` instead of one-shot lifecycle evidence, and the job removes only
+the candidate images and release-local state it created. The target design is
+unchanged: `inator-release` must resolve to a newly booted one-shot VM with an
+empty Docker containerd image store, whose controller supplies and
+independently validates the `INATOR_RELEASE_*` lifecycle evidence, revokes the
+ephemeral runner registration, and destroys the VM and disk after success,
+failure, cancellation or timeout. Restoring it means switching the `publish`
+job back to `runs-on: inator-release` and reinstating that evidence gate.
 For Python and Node releases, the runner evidence and fresh live-authority
 receipts are canonicalized into a recoverable `release-evidence`
 generic-package artifact. Its exact URI and digest, together with the
 runner-evidence digest, are bound into each image's BuildKit provenance.
 
-Every Python and Node image publication boundary requires a push event,
-`gitea.ref_protected`, a live
+Every Python and Node image publication boundary requires a push event, a live
 tag that still resolves to the event commit, a hermetic exact-tag refetch, and a
 live tag-protection inventory identical to
 `.gitea/release-tag-protection.json`. The reviewed current inventory is exactly

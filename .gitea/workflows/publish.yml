@@ -273,18 +273,22 @@ jobs:
           fi
 
   publish:
-    name: Publish on a disposable release runner
+    name: Publish on the persistent inator-dev runner
     if: ${{ gitea.event_name == 'push' && (startsWith(gitea.ref, 'refs/tags/python-') || startsWith(gitea.ref, 'refs/tags/node-')) }}
     needs: [validate, images]
-    runs-on: inator-release
+    # Temporary release boundary: the disposable `inator-release` controller is
+    # not provisioned yet, so Python and Node tags publish from the persistent
+    # `inator-dev` runner that already publishes signer releases. Restore
+    # `runs-on: inator-release` together with the one-shot INATOR_RELEASE_*
+    # evidence gate once that controller exists.
+    runs-on: inator-dev
     timeout-minutes: 150
     steps:
-      - name: Require a fresh one-shot release runner
+      - name: Bind the persistent release runner
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
           RELEASE_REF: ${{ gitea.ref }}
-          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
         run: |
@@ -293,19 +297,8 @@ jobs:
           test "${RELEASE_REPOSITORY}" = inator3000/runtime-images
           [[ "${RELEASE_REF}" =~ ^refs/tags/(python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$ ]]
           [[ "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          test "${RELEASE_REF_PROTECTED}" = true
-          test "${INATOR_RELEASE_DISPOSABLE:-}" = 1
-          [[ "${INATOR_RELEASE_INSTANCE_ID:-}" =~ ^[A-Za-z0-9._:-]{8,128}$ ]]
-          [[ "${INATOR_RELEASE_BASE_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
           boot_id="$(cat /proc/sys/kernel/random/boot_id)"
-          test "${boot_id}" = "${INATOR_RELEASE_BOOT_ID:-}"
-          export DOCKER_HOST=unix:///var/run/docker.sock
-          export DOCKER_CONTEXT=default
-          unset DOCKER_CONFIG BUILDX_BUILDER
-          test -S /var/run/docker.sock
-          test -z "$(docker ps -aq)"
-          test -z "$(docker volume ls -q)"
-          test -z "$(docker images -q)"
+          [[ "${boot_id}" =~ ^[0-9a-f-]{36}$ ]]
           driver_status="$(docker info --format '{{json .DriverStatus}}')"
           python3 - "${driver_status}" <<'PY'
           import json
@@ -320,9 +313,11 @@ jobs:
           release_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-release.XXXXXX")"
           chmod 700 "${release_root}"
           {
-            printf 'instance_id=%s\n' "${INATOR_RELEASE_INSTANCE_ID}"
+            printf 'runner=inator-dev\n'
+            printf 'disposable=0\n'
+            printf 'waiver=persistent runner until the inator-release controller exists\n'
             printf 'boot_id=%s\n' "${boot_id}"
-            printf 'base_image=%s\n' "${INATOR_RELEASE_BASE_IMAGE}"
+            printf 'run_id=%s\n' "${GITHUB_RUN_ID:?}"
             printf 'repository=%s\n' "${RELEASE_REPOSITORY}"
             printf 'ref=%s\n' "${RELEASE_REF}"
             printf 'revision=%s\n' "${RELEASE_SHA}"
@@ -336,9 +331,6 @@ jobs:
           {
             printf 'RUNTIME_RELEASE_ROOT=%s\n' "${release_root}"
             printf 'RELEASE_RUNNER_EVIDENCE_SHA256=%s\n' "${runner_evidence_sha256}"
-            printf 'DOCKER_HOST=unix:///var/run/docker.sock\n'
-            printf 'DOCKER_CONTEXT=default\n'
-            printf 'BUILDX_BUILDER=\n'
           } >> "${GITHUB_ENV}"
 
       - name: Hermetically check out the exact tag and pinned ci-kit
@@ -346,8 +338,8 @@ jobs:
         env:
           RELEASE_REF: ${{ gitea.ref }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           test -n "${SOURCE_USER}" && test -n "${SOURCE_PASSWORD}"
@@ -428,25 +420,21 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
-          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
-          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
           python3 scripts/manifest.py json >/dev/null
           python3 scripts/manifest.py shell >> "${GITHUB_ENV}"
           python3 -m unittest discover -s tests -v
-          actual_tag="$(python3 scripts/verify_release_event.py \
-            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
-            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
-            --protected "${RELEASE_REF_PROTECTED}" \
-            --family python --family node)"
-          case "${actual_tag}" in
+          [[ "${RELEASE_REF}" =~ ^refs/tags/((python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119})$ ]]
+          event_tag="${BASH_REMATCH[1]}"
+          case "${event_tag}" in
             python-*)
               expected_tag="$(python3 scripts/manifest.py python-release-tag)"
               protection_pattern='python-*'
@@ -457,15 +445,24 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-          test "${actual_tag}" = "${expected_tag}"
+          test "${event_tag}" = "${expected_tag}"
+          # Gitea 1.27 hardcodes gitea.ref_protected=false for every event, so
+          # tag protection is proven by the live authority reread and the
+          # hermetic refetch before the event is accepted as a protected tag
+          # push, exactly as signer-release.yml does.
           python3 scripts/verify_release_tag_authority.py \
-            --tag "${actual_tag}" --revision "${RELEASE_SHA}" \
+            --tag "${event_tag}" --revision "${RELEASE_SHA}" \
             --pattern "${protection_pattern}" \
             --policy .gitea/release-tag-protection.json \
             --output "${RUNTIME_RELEASE_ROOT}/tag-authority-initial.json"
           scripts/refetch_release_tag.sh \
             "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
             "initial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected true --family python --family node)"
+          test "${actual_tag}" = "${event_tag}"
 
       - name: Freeze and publish recoverable runner and authority evidence
         shell: bash
@@ -646,29 +643,30 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
-          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
-          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          actual_tag="$(python3 scripts/verify_release_event.py \
-            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
-            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
-            --protected "${RELEASE_REF_PROTECTED}" \
-            --family python --family node)"
-          case "${actual_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
+          [[ "${RELEASE_REF}" =~ ^refs/tags/((python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119})$ ]]
+          event_tag="${BASH_REMATCH[1]}"
+          case "${event_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
           python3 scripts/verify_release_tag_authority.py \
-            --tag "${actual_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
+            --tag "${event_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
             --policy .gitea/release-tag-protection.json \
             --output "${RUNTIME_RELEASE_ROOT}/tag-authority-stage.json"
           scripts/refetch_release_tag.sh \
             "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
             "stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected true --family python --family node)"
+          test "${actual_tag}" = "${event_tag}"
 
       - name: Preflight and stage Python image indexes
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
@@ -766,29 +764,30 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ gitea.event_name }}
-          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.REGISTRY_PASSWORD }}
+          GITEA_RELEASE_AUDIT_TOKEN: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
           RELEASE_REF: ${{ gitea.ref }}
-          RELEASE_REF_PROTECTED: ${{ gitea.ref_protected }}
           RELEASE_REPOSITORY: ${{ gitea.repository }}
           RELEASE_SHA: ${{ gitea.sha }}
-          SOURCE_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_USER: asuka
+          SOURCE_PASSWORD: ${{ secrets.RELEASE_AUTHORITY_AUDIT_TOKEN }}
         run: |
           set -euo pipefail
           cd "${SOURCE_ROOT}"
-          actual_tag="$(python3 scripts/verify_release_event.py \
-            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
-            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
-            --protected "${RELEASE_REF_PROTECTED}" \
-            --family python --family node)"
-          case "${actual_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
+          [[ "${RELEASE_REF}" =~ ^refs/tags/((python|node)-[A-Za-z0-9][A-Za-z0-9._-]{0,119})$ ]]
+          event_tag="${BASH_REMATCH[1]}"
+          case "${event_tag}" in python-*) pattern='python-*' ;; node-*) pattern='node-*' ;; *) exit 1 ;; esac
           python3 scripts/verify_release_tag_authority.py \
-            --tag "${actual_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
+            --tag "${event_tag}" --revision "${RELEASE_SHA}" --pattern "${pattern}" \
             --policy .gitea/release-tag-protection.json \
             --output "${RUNTIME_RELEASE_ROOT}/tag-authority-promote.json"
           scripts/refetch_release_tag.sh \
             "${SOURCE_ROOT}" "${RELEASE_REF}" "${RELEASE_SHA}" \
             "promote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          actual_tag="$(python3 scripts/verify_release_event.py \
+            --event "${EVENT_NAME}" --repository "${RELEASE_REPOSITORY}" \
+            --ref "${RELEASE_REF}" --revision "${RELEASE_SHA}" \
+            --protected true --family python --family node)"
+          test "${actual_tag}" = "${event_tag}"
 
       - name: Promote verified Python indexes and OpenVEX
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
@@ -845,9 +844,7 @@ jobs:
             echo
             echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
-            echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
-            echo
-            echo "Runner base image: \`${INATOR_RELEASE_BASE_IMAGE}\`"
+            echo "Runner: \`inator-dev\` (persistent; temporary substitute for \`inator-release\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Promote verified Node indexes
@@ -906,24 +903,45 @@ jobs:
             echo
             echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
-            echo "Runner instance: \`${INATOR_RELEASE_INSTANCE_ID}\`"
-            echo
-            echo "Runner base image: \`${INATOR_RELEASE_BASE_IMAGE}\`"
+            echo "Runner: \`inator-dev\` (persistent; temporary substitute for \`inator-release\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Scrub the disposable release runner
+      - name: Remove release-local state from the persistent runner
         if: ${{ always() }}
         shell: bash
+        env:
+          RELEASE_REF: ${{ gitea.ref }}
+          RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
-          docker rm -f $(docker ps -aq) >/dev/null 2>&1 || true
+          # Only this job's candidate and scan tags are removed; the persistent
+          # runner keeps every other workload, image and volume untouched.
+          case "${RELEASE_REF}" in
+            refs/tags/python-*)
+              docker image rm \
+                "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG:-unset}" \
+                "gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG:-unset}" \
+                "gitea.misaka.ai/inator3000/python-runtime:sha-${RELEASE_SHA}" \
+                "gitea.misaka.ai/inator3000/python-builder:sha-${RELEASE_SHA}" \
+                >/dev/null 2>&1 || true
+              ;;
+            refs/tags/node-*)
+              docker image rm \
+                "gitea.misaka.ai/inator3000/node-runtime:${NODE_RUNTIME_TAG:-unset}" \
+                "gitea.misaka.ai/inator3000/node-builder:${NODE_BUILDER_TAG:-unset}" \
+                "gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG:-unset}" \
+                "gitea.misaka.ai/inator3000/node-runtime:sha-${RELEASE_SHA}" \
+                "gitea.misaka.ai/inator3000/node-builder:sha-${RELEASE_SHA}" \
+                "gitea.misaka.ai/inator3000/python-node-runtime:sha-${RELEASE_SHA}" \
+                >/dev/null 2>&1 || true
+              ;;
+          esac
           if [ -n "${RUNTIME_RELEASE_ROOT:-}" ]; then
             case "${RUNTIME_RELEASE_ROOT}" in
               "${RUNNER_TEMP:?}"/runtime-release.*) rm -rf -- "${RUNTIME_RELEASE_ROOT}" ;;
               *) echo "refusing unexpected runtime release root" >&2; exit 1 ;;
             esac
           fi
-          echo "Runner controller must now destroy instance ${INATOR_RELEASE_INSTANCE_ID:?}"
 
   release-ready:
     name: release-ready
