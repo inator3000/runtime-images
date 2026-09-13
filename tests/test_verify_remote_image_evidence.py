@@ -305,10 +305,41 @@ class RemoteImageEvidenceTests(unittest.TestCase):
 
         documents = copy.deepcopy(evidence())
         documents["statements"][PROVENANCE_DIGEST]["_type"] = (
-            "https://in-toto.io/Statement/v0.1"
+            "https://in-toto.io/Statement/v2"
         )
         with self.assertRaisesRegex(EvidenceError, "identity"):
             verify_fixture(documents)
+
+    def test_accepts_buildkit_v01_statements_and_pinned_gateway_frontend(
+        self,
+    ) -> None:
+        # BuildKit 0.26 publishes both statements as in-toto v0.1 and records a
+        # `# syntax=docker/dockerfile:1@sha256:…` build as the gateway frontend.
+        documents = copy.deepcopy(evidence())
+        for digest in (SBOM_DIGEST, PROVENANCE_DIGEST):
+            documents["statements"][digest]["_type"] = (
+                "https://in-toto.io/Statement/v0.1"
+            )
+        request = documents["statements"][PROVENANCE_DIGEST]["predicate"][
+            "buildDefinition"
+        ]["externalParameters"]["request"]
+        frontend_image = "docker/dockerfile:1@sha256:" + ("8" * 64)
+        request["frontend"] = "gateway.v0"
+        request["args"]["source"] = frontend_image
+        request["args"]["cmdline"] = frontend_image
+        receipt = verify_fixture(documents)
+        self.assertEqual(receipt["runnableManifestDigest"], RUNNABLE_DIGEST)
+
+        for source in ("docker/dockerfile:1", "attacker/frontend@sha256:" + "8" * 64):
+            with self.subTest(source=source):
+                forged = copy.deepcopy(documents)
+                args = forged["statements"][PROVENANCE_DIGEST]["predicate"][
+                    "buildDefinition"
+                ]["externalParameters"]["request"]["args"]
+                args["source"] = source
+                args["cmdline"] = source
+                with self.assertRaisesRegex(EvidenceError, "gateway frontend"):
+                    verify_fixture(forged)
 
     def test_rejects_missing_config_descriptor_or_untrusted_runnable_layer(
         self,

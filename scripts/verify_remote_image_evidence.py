@@ -28,10 +28,22 @@ RUNNABLE_LAYER_MEDIA_TYPES = frozenset(
 IN_TOTO = "application/vnd.in-toto+json"
 ATTESTATION_ARTIFACT_TYPE = "application/vnd.docker.attestation.manifest.v1+json"
 IN_TOTO_STATEMENT = "https://in-toto.io/Statement/v1"
+# BuildKit still emits its SBOM and SLSA provenance statements with the
+# in-toto v0.1 statement type; both statement generations bind the subject and
+# predicate identically, so either is accepted.
+IN_TOTO_STATEMENT_TYPES = frozenset(
+    {"https://in-toto.io/Statement/v0.1", IN_TOTO_STATEMENT}
+)
 SPDX_PREDICATE = "https://spdx.dev/Document"
 SLSA_V1_PREDICATE = "https://slsa.dev/provenance/v1"
 SLSA_V1_BUILD_TYPE = (
     "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md"
+)
+# A `# syntax=docker/dockerfile:…@sha256:…` directive makes BuildKit record the
+# build as the gateway frontend whose `source` is that digest-pinned Dockerfile
+# frontend image; the built-in frontend is recorded as `dockerfile.v0`.
+DOCKERFILE_FRONTEND_IMAGE = re.compile(
+    r"^docker/dockerfile:[0-9][A-Za-z0-9._-]{0,63}@sha256:[0-9a-f]{64}$"
 )
 ATTESTATION_TYPE = "attestation-manifest"
 SOURCE = "https://gitea.misaka.ai/inator3000/runtime-images"
@@ -301,7 +313,7 @@ def statement_predicate(
     statement = require_mapping(document, "in-toto statement")
     subjects = statement.get("subject")
     if (
-        statement.get("_type") != IN_TOTO_STATEMENT
+        statement.get("_type") not in IN_TOTO_STATEMENT_TYPES
         or statement.get("predicateType") != predicate_type
         or not isinstance(subjects, list)
         or len(subjects) != 1
@@ -356,9 +368,20 @@ def verify_provenance(
         definition.get("externalParameters"), "SLSA v1 external parameters"
     )
     request = require_mapping(external.get("request"), "provenance build request")
-    if request.get("frontend") != "dockerfile.v0":
-        raise EvidenceError("provenance frontend is not the Dockerfile frontend")
     args = require_mapping(request.get("args"), "provenance build arguments")
+    frontend = request.get("frontend")
+    if frontend == "gateway.v0":
+        source = args.get("source")
+        if (
+            not isinstance(source, str)
+            or not DOCKERFILE_FRONTEND_IMAGE.fullmatch(source)
+            or args.get("cmdline", source) != source
+        ):
+            raise EvidenceError(
+                "provenance gateway frontend is not a digest-pinned Dockerfile frontend"
+            )
+    elif frontend != "dockerfile.v0":
+        raise EvidenceError("provenance frontend is not the Dockerfile frontend")
     expected = {
         "build-arg:IMAGE_REVISION": revision,
         f"build-arg:{version_arg}": version,
