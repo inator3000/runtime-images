@@ -18,6 +18,17 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 HTTPS_URL = re.compile(r"^https://[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$")
 NPM_REGISTRY = "https://registry.npmjs.org"
+# Debian packages of the Python base whose exact security builds are installed
+# on top of the upstream image; libc6 and libc-bin ship from one source
+# package and must move together.
+DEBIAN_SECURITY_PACKAGES = (
+    "perl-base",
+    "libc6",
+    "libc-bin",
+    "libsqlite3-0",
+    "gzip",
+    "libpcre2-8-0",
+)
 NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
@@ -108,6 +119,21 @@ def load() -> dict[str, object]:
         raise SystemExit("uv.sha256 must be a full lowercase digest")
     if not DEBIAN_VERSION.fullmatch(str(openssl.get("debianVersion", ""))):
         raise SystemExit("openssl.debianVersion must be an exact Debian version")
+    debian_security = document.get("debianSecurity")
+    if not isinstance(debian_security, dict) or set(debian_security) != set(
+        DEBIAN_SECURITY_PACKAGES
+    ):
+        raise SystemExit(
+            "debianSecurity must define exactly "
+            + ", ".join(DEBIAN_SECURITY_PACKAGES)
+        )
+    for package in DEBIAN_SECURITY_PACKAGES:
+        if not DEBIAN_VERSION.fullmatch(str(debian_security.get(package, ""))):
+            raise SystemExit(
+                f"debianSecurity.{package} must be an exact Debian version"
+            )
+    if debian_security["libc6"] != debian_security["libc-bin"]:
+        raise SystemExit("debianSecurity libc6 and libc-bin must share one version")
     revision = document.get("revision")
     if not isinstance(revision, int) or revision < 1:
         raise SystemExit("revision must be a positive integer")
@@ -242,6 +268,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     python = document["python"]
     uv = document["uv"]
     openssl = document["openssl"]
+    debian_security = document["debianSecurity"]
     node = document["node"]
     ci_kit = document["ciKit"]
     cosign = document["cosign"]
@@ -251,6 +278,7 @@ def values(document: dict[str, object]) -> dict[str, str]:
     assert isinstance(python, dict)
     assert isinstance(uv, dict)
     assert isinstance(openssl, dict)
+    assert isinstance(debian_security, dict)
     assert isinstance(node, dict)
     assert isinstance(ci_kit, dict)
     assert isinstance(cosign, dict)
@@ -302,6 +330,10 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "UV_VERSION": uv_version,
         "UV_SHA256": uv_sha256,
         "OPENSSL_DEBIAN_VERSION": str(openssl["debianVersion"]),
+        "DEBIAN_SECURITY_UPGRADES": ",".join(
+            f"{package}={debian_security[package]}"
+            for package in DEBIAN_SECURITY_PACKAGES
+        ),
         "SECURITY_EVIDENCE_SHA256": evidence_sha256,
         "BASE_REVISION": revision,
         "PYTHON_REVISION": revision,
@@ -401,7 +433,7 @@ def main() -> None:
         print(json.dumps(resolved, sort_keys=True))
     elif args.format == "shell":
         for key, value in resolved.items():
-            if not re.fullmatch(r"[A-Za-z0-9_./:@+~-]+", value):
+            if not re.fullmatch(r"[A-Za-z0-9_./:@+~=,-]+", value):
                 raise SystemExit(f"{key} contains unsafe shell characters")
             print(f"{key}={value}")
     elif args.format in {"release-tag", "python-release-tag"}:

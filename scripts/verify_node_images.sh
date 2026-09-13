@@ -87,6 +87,21 @@ assert_common_node_labels "${python_node_runtime_image}"
 [ "$(label "${python_node_runtime_image}" \
   ai.misaka.inator.security.node-evidence.sha256)" = \
   "${NODE_SECURITY_EVIDENCE_SHA256}" ]
+[ "$(label "${python_node_runtime_image}" \
+  ai.misaka.inator.openssl.debian-version)" = "${OPENSSL_DEBIAN_VERSION}" ]
+[ "$(label "${python_node_runtime_image}" \
+  ai.misaka.inator.debian.security-upgrades)" = "${DEBIAN_SECURITY_UPGRADES}" ]
+docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
+  version_format="$1"
+  shift
+  for spec in "$@"; do
+    test "$(dpkg-query -W -f="${version_format}" "${spec%%=*}")" = "${spec#*=}"
+  done
+' sh '${Version}' \
+  "libssl3t64=${OPENSSL_DEBIAN_VERSION}" \
+  "openssl=${OPENSSL_DEBIAN_VERSION}" \
+  "openssl-provider-legacy=${OPENSSL_DEBIAN_VERSION}" \
+  ${DEBIAN_SECURITY_UPGRADES//,/ }
 
 for image in "${node_runtime_image}" "${python_node_runtime_image}"; do
   [ "$(docker image inspect --format '{{.Config.User}}' "${image}")" = \

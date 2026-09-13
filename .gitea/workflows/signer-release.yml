@@ -113,6 +113,7 @@ jobs:
               --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
               --build-arg "IMAGE_REVISION=${RELEASE_SHA}" \
               --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+              --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
               --build-arg "UV_VERSION=${UV_VERSION}" \
               --build-arg "UV_SHA256=${UV_SHA256}" \
               --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \

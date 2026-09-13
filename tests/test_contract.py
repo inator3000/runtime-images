@@ -43,10 +43,16 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["OPENSSL_DEBIAN_VERSION"],
             "3.5.7-1~deb13u2",
         )
-        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r2")
-        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r2")
-        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r2")
-        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.6-r2")
+        self.assertEqual(
+            resolved["DEBIAN_SECURITY_UPGRADES"],
+            "perl-base=5.40.1-6+deb13u1,libc6=2.41-12+deb13u4,"
+            "libc-bin=2.41-12+deb13u4,libsqlite3-0=3.46.1-7+deb13u2,"
+            "gzip=1.13-1+deb13u1,libpcre2-8-0=10.46-1~deb13u2",
+        )
+        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r3")
+        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r3")
+        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r3")
+        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.6-r3")
         self.assertEqual(resolved["NODE_VERSION"], "22.23.2")
         self.assertEqual(resolved["NODE_UPSTREAM_NPM_VERSION"], "10.9.8")
         self.assertEqual(resolved["NPM_VERSION"], "12.0.2")
@@ -85,15 +91,15 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NODE_CA_BUNDLE_SHA256"],
             "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
         )
-        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r1")
-        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r1")
+        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r2")
+        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r2")
         self.assertEqual(
             resolved["NODE_BUILDER_TAG"],
-            "22.23.2-npm12.0.2-r1",
+            "22.23.2-npm12.0.2-r2",
         )
         self.assertEqual(
             resolved["PYTHON_NODE_RUNTIME_TAG"],
-            "python3.14.6-r2-node22.23.2-r1",
+            "python3.14.6-r3-node22.23.2-r2",
         )
         self.assertRegex(
             resolved["COSIGN_IMAGE"],

@@ -9,7 +9,7 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   security overrides for every frontend and Node dependency build.
 - `node-runtime`: Node 22.23.2, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
-- `python-node-runtime`: the Python r2 runtime plus the exact Node binary. This
+- `python-node-runtime`: the Python runtime plus the exact Node binary. This
   is the final-image base for Steaminator, whose Python service invokes its
   Steam helper scripts as child processes.
 - `signer-runtime`: a standalone, policy-bound Ed25519 signer rootfs with exact,
@@ -18,7 +18,14 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 Both Python targets also install and verify the exact Debian security build of
 `libssl3t64`, `openssl`, and `openssl-provider-legacy` declared in
 `versions.json`. The shared stage upgrades all three packages atomically, so
-the runtime and builder retain identical OpenSSL userspace.
+the runtime and builder retain identical OpenSSL userspace. The same stage
+installs the exact Debian security builds listed under `debianSecurity`
+(`perl-base`, `libc6`/`libc-bin`, `libsqlite3-0`, `gzip`, `libpcre2-8-0`) over
+the upstream slim image, verifies every installed version, and records the
+`package=version` list in the `ai.misaka.inator.debian.security-upgrades`
+label; the hybrid `python-node-runtime` inherits and re-verifies it. A new
+fixable High/Critical finding in one of those packages is remediated by
+bumping its version there and cutting the next Python and Node revisions.
 
 `versions.json` is the single release manifest. A release is authorized only by
 the matching protected Git tag: `python-<python-version>-r<revision>` for Python or

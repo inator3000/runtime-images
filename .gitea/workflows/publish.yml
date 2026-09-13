@@ -113,6 +113,7 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${runtime_image}" \
@@ -124,6 +125,7 @@ jobs:
             --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
             --build-arg "UV_SHA256=${UV_SHA256}" \
@@ -183,6 +185,7 @@ jobs:
             --attest type=provenance,mode=max,version=v1 \
             --attest type=sbom \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             "${common_node_build_args[@]}" \
@@ -516,6 +519,7 @@ jobs:
             --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
             --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --tag "${runtime_image}" .
@@ -527,6 +531,7 @@ jobs:
             --build-arg "RELEASE_AUTHORITY_EVIDENCE_SHA256=${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
             --build-arg "RELEASE_AUTHORITY_EVIDENCE_URI=${RELEASE_AUTHORITY_EVIDENCE_URI}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
             --build-arg "UV_SHA256=${UV_SHA256}" \
@@ -579,6 +584,7 @@ jobs:
             --tag "${node_builder_image}" .
           docker build --target python-node-runtime "${common[@]}" \
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
+            --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --build-arg "PYTHON_NODE_RUNTIME_VERSION=${PYTHON_NODE_RUNTIME_VERSION}" \
