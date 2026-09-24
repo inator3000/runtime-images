@@ -79,12 +79,12 @@
     }
   },
   "signer": {
-    "revision": 11,
+    "revision": 12,
     "agentKit": {
-      "version": "0.2.0",
-      "revision": "aa44f8ca15c00ea353e2e95dce766b17b12a68c7",
-      "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.2.0/inator_agent_kit-0.2.0-py3-none-any.whl",
-      "sha256": "325769ec6179d2fd4751a630c0f8b9b46f3cfefaf6477d63f82a7e6866912db4"
+      "version": "0.4.0",
+      "revision": "756d3aea7a713ef1a352d7e63d448cdd5c9ec752",
+      "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.4.0/inator_agent_kit-0.4.0-py3-none-any.whl",
+      "sha256": "08a639b6f023fed44b39dc1563939a5f2fbe9006208800fec8a7d16800826f8f"
     },
     "cryptography": {
       "version": "50.0.1",
