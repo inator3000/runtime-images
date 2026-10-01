@@ -9,7 +9,7 @@
     "sha256": "3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4"
   },
   "openssl": {
-    "debianVersion": "3.5.7-1~deb13u2"
+    "debianVersion": "3.5.7-1~deb13u3"
   },
   "debianSecurity": {
     "perl-base": "5.40.1-6+deb13u1",
@@ -17,9 +17,9 @@
     "libc-bin": "2.41-12+deb13u4",
     "libsqlite3-0": "3.46.1-7+deb13u2",
     "gzip": "1.13-1+deb13u1",
-    "libpcre2-8-0": "10.46-1~deb13u2"
+    "libpcre2-8-0": "10.46-1~deb13u3"
   },
-  "revision": 3,
+  "revision": 4,
   "node": {
     "version": "22.23.2",
     "upstreamNpmVersion": "10.9.8",
@@ -29,7 +29,7 @@
     "debianSecurity": {
       "libpcre2-8-0": "10.42-1+deb12u1"
     },
-    "revision": 2,
+    "revision": 3,
     "builder": {
       "npm": {
         "version": "12.0.2",

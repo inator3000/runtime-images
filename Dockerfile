@@ -8,10 +8,10 @@ FROM ${PYTHON_IMAGE} AS python-base
 FROM python-base AS patched-python
 
 ARG IMAGE_REVISION
-ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u2
+ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u3
 # Exact Debian security builds installed over the upstream slim image, as
 # "package=version" pairs; the manifest is the source of truth.
-ARG DEBIAN_SECURITY_UPGRADES=perl-base=5.40.1-6+deb13u1,libc6=2.41-12+deb13u4,libc-bin=2.41-12+deb13u4,libsqlite3-0=3.46.1-7+deb13u2,gzip=1.13-1+deb13u1,libpcre2-8-0=10.46-1~deb13u2
+ARG DEBIAN_SECURITY_UPGRADES=perl-base=5.40.1-6+deb13u1,libc6=2.41-12+deb13u4,libc-bin=2.41-12+deb13u4,libsqlite3-0=3.46.1-7+deb13u2,gzip=1.13-1+deb13u1,libpcre2-8-0=10.46-1~deb13u3
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
