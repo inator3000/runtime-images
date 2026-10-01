@@ -39,13 +39,15 @@ through an existing discovery tag.
 
 ## CI and release boundary
 
-Pull requests and `main` build, verify and scan all five non-signer image targets
-on the persistent `gitea-runner-release` runner. That job is deliberately
+Pull requests and tag pushes build, verify and scan all five non-signer image
+targets in the `images` job on the fleet's `gitea-runner-build` runner, which
+already runs every app's pull-request code with docker. That job is deliberately
 credential-free: it receives no registry, Cosign, source or authority secret and
 cannot publish. Python and Node tag pushes rebuild the relevant candidates in the
-separate `publish` job. Signer tags build the standalone signer rootfs on
-`gitea-runner-release`, using the same registry credentials already used by the
-fleet. There is no manual-dispatch publication workflow.
+separate `publish` job on `gitea-runner-release`. Signer tags build the
+standalone signer rootfs on `gitea-runner-release`, using the same registry
+credentials already used by the fleet. There is no manual-dispatch publication
+workflow.
 
 Gitea 1.27 hardcodes `gitea.ref_protected` to `false` for every event. Both tag
 workflows therefore fail closed on a live API reread of the exact tag and the
@@ -65,14 +67,15 @@ Temporary release boundary: the `inator-release` controller is not
 provisioned yet, so the `publish` job runs on a persistent runner. Up to the r4
 Python and r3 Node revisions that was `inator-dev`, a shared host that also
 holds every app's deploy checkout. Since 2026-10-01 it is `gitea-runner-release`,
-a VM of its own (NERV/gitea-tools role `release`) that runs only these release
-workflows and the signer release; no app's build, check or deploy job runs
+a VM of its own (the `release` role of NERV/gitea-tools, added in
+NERV/gitea-tools#5) that runs only protected-tag jobs: `publish` and the signer
+release. No pull-request code and no app's build, check or deploy job runs
 there. Its runner evidence records `runner=gitea-runner-release` and
 `disposable=0` instead of one-shot lifecycle evidence, and the job removes only
 the candidate images and release-local state it created. The VM persists
-between releases, so it is a smaller boundary, not the one-shot one: the label
-is registered for the whole inator3000 organization, and the credential-free
-`images` job runs pull-request code on it. The target design is
+between releases, so it is a smaller boundary, not the one-shot one, and the
+label is a convention: the runner is registered for the whole inator3000
+organization, so any repository there could name it. The target design is
 unchanged: `inator-release` must resolve to a newly booted one-shot VM with an
 empty Docker containerd image store, whose controller supplies and
 independently validates the `INATOR_RELEASE_*` lifecycle evidence, revokes the

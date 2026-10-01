@@ -46,7 +46,9 @@ jobs:
             scripts/hermetic_git.sh
 
   images:
-    runs-on: gitea-runner-release
+    # Credential-free and runs pull-request code, so it stays off the release VM:
+    # `build` already runs every app's PR code with docker.
+    runs-on: gitea-runner-build
     timeout-minutes: 120
     steps:
       - name: Check out exact source without persisted credentials
@@ -280,8 +282,8 @@ jobs:
     needs: [validate, images]
     # Temporary release boundary: the disposable `inator-release` controller is
     # not provisioned yet, so Python and Node tags publish from the persistent
-    # `gitea-runner-release` VM, which runs only these release workflows and
-    # also publishes signer releases. Restore `runs-on: inator-release` together
+    # `gitea-runner-release` VM, which runs only protected-tag release jobs (this
+    # one and the signer release). Restore `runs-on: inator-release` together
     # with the one-shot INATOR_RELEASE_* evidence gate once that controller exists.
     runs-on: gitea-runner-release
     timeout-minutes: 150
