@@ -15,7 +15,7 @@ concurrency:
 jobs:
   signer-release:
     name: signer-release-ready
-    runs-on: inator-dev
+    runs-on: gitea-runner-release
     timeout-minutes: 120
     steps:
       - name: Check out the exact protected tag

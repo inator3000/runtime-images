@@ -46,7 +46,7 @@ jobs:
             scripts/hermetic_git.sh
 
   images:
-    runs-on: inator-dev
+    runs-on: gitea-runner-release
     timeout-minutes: 120
     steps:
       - name: Check out exact source without persisted credentials
@@ -275,15 +275,15 @@ jobs:
           fi
 
   publish:
-    name: Publish on the persistent inator-dev runner
+    name: Publish on the persistent release runner
     if: ${{ gitea.event_name == 'push' && (startsWith(gitea.ref, 'refs/tags/python-') || startsWith(gitea.ref, 'refs/tags/node-')) }}
     needs: [validate, images]
     # Temporary release boundary: the disposable `inator-release` controller is
     # not provisioned yet, so Python and Node tags publish from the persistent
-    # `inator-dev` runner that already publishes signer releases. Restore
-    # `runs-on: inator-release` together with the one-shot INATOR_RELEASE_*
-    # evidence gate once that controller exists.
-    runs-on: inator-dev
+    # `gitea-runner-release` VM, which runs only these release workflows and
+    # also publishes signer releases. Restore `runs-on: inator-release` together
+    # with the one-shot INATOR_RELEASE_* evidence gate once that controller exists.
+    runs-on: gitea-runner-release
     timeout-minutes: 150
     steps:
       - name: Bind the persistent release runner
@@ -315,7 +315,7 @@ jobs:
           release_root="$(mktemp -d "${RUNNER_TEMP:?}/runtime-release.XXXXXX")"
           chmod 700 "${release_root}"
           {
-            printf 'runner=inator-dev\n'
+            printf 'runner=gitea-runner-release\n'
             printf 'disposable=0\n'
             printf 'waiver=persistent runner until the inator-release controller exists\n'
             printf 'boot_id=%s\n' "${boot_id}"
@@ -848,7 +848,7 @@ jobs:
             echo
             echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
-            echo "Runner: \`inator-dev\` (persistent; temporary substitute for \`inator-release\`)"
+            echo "Runner: \`gitea-runner-release\` (persistent; temporary substitute for \`inator-release\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Promote verified Node indexes
@@ -907,7 +907,7 @@ jobs:
             echo
             echo "\`RELEASE_AUTHORITY_EVIDENCE=${RELEASE_AUTHORITY_EVIDENCE_URI}@${RELEASE_AUTHORITY_EVIDENCE_SHA256}\`"
             echo
-            echo "Runner: \`inator-dev\` (persistent; temporary substitute for \`inator-release\`)"
+            echo "Runner: \`gitea-runner-release\` (persistent; temporary substitute for \`inator-release\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Remove release-local state from the persistent runner
