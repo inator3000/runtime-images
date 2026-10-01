@@ -79,11 +79,16 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
         self.assertEqual(
             resolved["NPM_OVERRIDE_BRACE_EXPANSION_VERSION"],
-            "5.0.9",
+            "5.0.12",
         )
         self.assertEqual(
             resolved["NPM_OVERRIDE_BRACE_EXPANSION_SHA256"],
-            "5d06001fddd25cbee90c96db4dc5b7b57711b984c3141e28d10f143deb52dbaf",
+            "ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4",
+        )
+        self.assertEqual(resolved["NPM_OVERRIDE_UNDICI_VERSION"], "6.28.1")
+        self.assertEqual(
+            resolved["NPM_OVERRIDE_UNDICI_SHA256"],
+            "e18191aac9c0ff43dac7fe9b10b7041a22d07addb7b66a6e8ac14a52a5b69b74",
         )
         self.assertEqual(resolved["NPM_BUNDLED_SIGSTORE_VERSION"], "5.0.0")
         self.assertEqual(

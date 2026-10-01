@@ -47,7 +47,7 @@ def _security_upgrades(
 
 def _upgrade_list(upgrades: dict[str, str]) -> str:
     return ",".join(f"{package}={version}" for package, version in upgrades.items())
-NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion")
+NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion", "undici")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
 GITEA_AGENT_KIT_FILES = (
@@ -173,7 +173,7 @@ def load() -> dict[str, object]:
     if not isinstance(overrides, dict) or set(overrides) != set(NPM_OVERRIDES):
         raise SystemExit(
             "node.builder.overrides must define exactly tar, ip-address, "
-            "and brace-expansion"
+            "brace-expansion and undici"
         )
     for package in NPM_OVERRIDES:
         _validate_npm_artifact(package, overrides[package])
@@ -317,9 +317,11 @@ def values(document: dict[str, object]) -> dict[str, str]:
     tar_override = overrides["tar"]
     ip_address_override = overrides["ip-address"]
     brace_expansion_override = overrides["brace-expansion"]
+    undici_override = overrides["undici"]
     assert isinstance(tar_override, dict)
     assert isinstance(ip_address_override, dict)
     assert isinstance(brace_expansion_override, dict)
+    assert isinstance(undici_override, dict)
     npm_version = str(npm["version"])
     node_revision = str(node["revision"])
     agent_kit = signer["agentKit"]
@@ -387,6 +389,9 @@ def values(document: dict[str, object]) -> dict[str, str]:
             brace_expansion_override["artifact"]
         ),
         "NPM_OVERRIDE_BRACE_EXPANSION_SHA256": str(brace_expansion_override["sha256"]),
+        "NPM_OVERRIDE_UNDICI_VERSION": str(undici_override["version"]),
+        "NPM_OVERRIDE_UNDICI_ARTIFACT": str(undici_override["artifact"]),
+        "NPM_OVERRIDE_UNDICI_SHA256": str(undici_override["sha256"]),
         "NPM_BUNDLED_SIGSTORE_VERSION": str(bundled["sigstore"]),
         "NPM_BUNDLED_PICOMATCH_VERSION": str(bundled["picomatch"]),
         "NODE_OPENSSL_VERSION": str(node["opensslVersion"]),
