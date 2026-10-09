@@ -31,9 +31,12 @@ Python and Node revisions.
 
 `versions.json` is the single release manifest. A release is authorized only by
 the matching protected Git tag: `python-<python-version>-r<revision>` for Python or
-`node-<node-version>-r<revision>` for Node. Consumers must authenticate to the
-private registry and accept only `repository@sha256:<digest>`. OCI tags are
-discovery metadata, never release authority. A retry publishes and verifies its
+`node-<node-version>-r<revision>` for Node. The Python revision counter never
+restarts across Python versions (3.14.6 ended at r4, 3.14.8 starts at r5):
+ci-kit names its runtime trains and archived trust policies after the tag's
+`-rN`. Consumers must authenticate to the private registry and accept only
+`repository@sha256:<digest>`. OCI tags are discovery metadata, never release
+authority. A retry publishes and verifies its
 own content-addressed image and evidence; it never substitutes the digest found
 through an existing discovery tag.
 
