@@ -33,10 +33,10 @@ class RuntimeImageContractTests(unittest.TestCase):
     def test_manifest_is_exact_and_coherent(self) -> None:
         resolved = values(load())
         self.assertEqual(resolved["PYTHON_VERSION"], "3.14.8")
-        self.assertEqual(resolved["UV_VERSION"], "0.11.32")
+        self.assertEqual(resolved["UV_VERSION"], "0.12.23")
         self.assertEqual(
             resolved["UV_SHA256"],
-            "3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4",
+            "565c6e2874dbeae86c02f3dea97255e878fec672659a73d4930c6b93fcab2fff",
         )
         self.assertEqual(
             resolved["OPENSSL_DEBIAN_VERSION"],
@@ -52,10 +52,10 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NODE_DEBIAN_SECURITY_UPGRADES"],
             "perl-base=5.36.0-7+deb12u4,libpcre2-8-0=10.42-1+deb12u2",
         )
-        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.8-r5")
-        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.8-uv0.11.32-r5")
-        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.8-r5")
-        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.8-r5")
+        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.8-r6")
+        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.8-uv0.12.23-r6")
+        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.8-r6")
+        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.8-r6")
         self.assertEqual(resolved["NODE_VERSION"], "22.23.2")
         self.assertEqual(resolved["NODE_UPSTREAM_NPM_VERSION"], "10.9.8")
         self.assertEqual(resolved["NPM_VERSION"], "12.0.2")
@@ -99,15 +99,15 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NODE_CA_BUNDLE_SHA256"],
             "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
         )
-        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r4")
-        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r4")
+        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r5")
+        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r5")
         self.assertEqual(
             resolved["NODE_BUILDER_TAG"],
-            "22.23.2-npm12.0.2-r4",
+            "22.23.2-npm12.0.2-r5",
         )
         self.assertEqual(
             resolved["PYTHON_NODE_RUNTIME_TAG"],
-            "python3.14.8-r5-node22.23.2-r4",
+            "python3.14.8-r6-node22.23.2-r5",
         )
         self.assertRegex(
             resolved["COSIGN_IMAGE"],

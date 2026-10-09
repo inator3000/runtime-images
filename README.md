@@ -27,12 +27,15 @@ label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
 targets do the same for their Debian 12 base with `node.debianSecurity`
 (`perl-base`, `libpcre2-8-0`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
-Python and Node revisions.
+Python and Node revisions. The same holds for the builder's `uv`: it is part of
+the builder tag (`3.14.8-uv0.12.23-r6`) and of the security evidence, so a uv
+bump is a new Python revision, and because the hybrid `python-node-runtime`
+carries that evidence hash, a new Node revision cut from the same commit.
 
 `versions.json` is the single release manifest. A release is authorized only by
 the matching protected Git tag: `python-<python-version>-r<revision>` for Python or
 `node-<node-version>-r<revision>` for Node. The Python revision counter never
-restarts across Python versions (3.14.6 ended at r4, 3.14.8 starts at r5):
+restarts across Python versions (3.14.6 ended at r4, 3.14.8 started at r5):
 ci-kit names its runtime trains and archived trust policies after the tag's
 `-rN`. Consumers must authenticate to the private registry and accept only
 `repository@sha256:<digest>`. OCI tags are discovery metadata, never release
