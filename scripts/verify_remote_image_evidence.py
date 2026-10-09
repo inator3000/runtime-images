@@ -435,9 +435,11 @@ def verify_provenance(
         raise EvidenceError("maximum-mode BuildKit build configuration is missing")
     _verify_materials(definition.get("resolvedDependencies"), material_digests)
     metadata = require_mapping(details.get("metadata"), "SLSA v1 metadata")
-    # The SLSA v1 schema spells it `invocationId`, which current BuildKit writes
-    # (gitea-runner-release, buildx 0.37.1); BuildKit 0.26.2 on inator-dev wrote
-    # `invocationID`. Exactly one of the two must name the build.
+    # The SLSA v1 schema spells it `invocationId`. BuildKit writes that from
+    # v0.28 on (in-toto-golang >= 0.10; Docker Engine 29.8.2 on
+    # gitea-runner-release embeds BuildKit 0.33.1); BuildKit 0.26.2 on
+    # inator-dev wrote `invocationID`. The daemon's BuildKit decides, not the
+    # buildx client. Exactly one of the two must name the build.
     invocation_keys = [
         key for key in ("invocationId", "invocationID") if key in metadata
     ]
