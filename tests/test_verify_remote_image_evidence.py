@@ -249,21 +249,38 @@ class RemoteImageEvidenceTests(unittest.TestCase):
                 with self.assertRaises(EvidenceError):
                     verify_fixture(documents)
 
-    def test_rejects_unbound_runner_evidence_or_legacy_invocation_key(self) -> None:
+    def test_accepts_either_buildkit_spelling_of_the_invocation_identity(
+        self,
+    ) -> None:
+        # Current BuildKit (the release VM) writes the SLSA v1 schema's
+        # `invocationId`; BuildKit 0.26.2 wrote `invocationID`.
+        documents = copy.deepcopy(evidence())
+        metadata = documents["statements"][PROVENANCE_DIGEST]["predicate"][
+            "runDetails"
+        ]["metadata"]
+        metadata["invocationId"] = metadata.pop("invocationID")
+        verify_fixture(documents)
+
+        metadata["invocationID"] = "invocation-2"
+        with self.assertRaisesRegex(EvidenceError, "ambiguous"):
+            verify_fixture(documents)
+
+        del metadata["invocationID"]
+        del metadata["invocationId"]
+        with self.assertRaisesRegex(EvidenceError, "invocation identity is missing"):
+            verify_fixture(documents)
+
+        metadata["invocationId"] = ""
+        with self.assertRaisesRegex(EvidenceError, "invocation identity is missing"):
+            verify_fixture(documents)
+
+    def test_rejects_unbound_runner_evidence(self) -> None:
         documents = copy.deepcopy(evidence())
         args = documents["statements"][PROVENANCE_DIGEST]["predicate"][
             "buildDefinition"
         ]["externalParameters"]["request"]["args"]
         del args["build-arg:RELEASE_RUNNER_EVIDENCE_SHA256"]
         with self.assertRaisesRegex(EvidenceError, "runner evidence"):
-            verify_fixture(documents)
-
-        documents = copy.deepcopy(evidence())
-        metadata = documents["statements"][PROVENANCE_DIGEST]["predicate"][
-            "runDetails"
-        ]["metadata"]
-        metadata["invocationId"] = metadata.pop("invocationID")
-        with self.assertRaisesRegex(EvidenceError, "invocation"):
             verify_fixture(documents)
 
         documents = copy.deepcopy(evidence())

@@ -435,7 +435,15 @@ def verify_provenance(
         raise EvidenceError("maximum-mode BuildKit build configuration is missing")
     _verify_materials(definition.get("resolvedDependencies"), material_digests)
     metadata = require_mapping(details.get("metadata"), "SLSA v1 metadata")
-    invocation_id = metadata.get("invocationID")
+    # The SLSA v1 schema spells it `invocationId`, which current BuildKit writes
+    # (gitea-runner-release, buildx 0.37.1); BuildKit 0.26.2 on inator-dev wrote
+    # `invocationID`. Exactly one of the two must name the build.
+    invocation_keys = [
+        key for key in ("invocationId", "invocationID") if key in metadata
+    ]
+    if len(invocation_keys) > 1:
+        raise EvidenceError("SLSA v1 invocation identity is ambiguous")
+    invocation_id = metadata.get(invocation_keys[0]) if invocation_keys else None
     completeness = require_mapping(
         metadata.get("buildkit_completeness"), "SLSA v1 completeness"
     )
