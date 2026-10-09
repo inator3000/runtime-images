@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-ARG PYTHON_IMAGE=python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6
+ARG PYTHON_IMAGE=python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170
 ARG NODE_IMAGE=node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
 
 FROM ${PYTHON_IMAGE} AS python-base
@@ -19,16 +19,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
-      ai.misaka.inator.python.version="3.14.6" \
-      ai.misaka.inator.python.upstream="python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6" \
-      ai.misaka.inator.python.security-backports="CVE-2026-15308,CVE-2026-11940,CVE-2026-11972" \
+      ai.misaka.inator.python.version="3.14.8" \
+      ai.misaka.inator.python.upstream="python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170" \
       ai.misaka.inator.openssl.debian-version="${OPENSSL_DEBIAN_VERSION}" \
       ai.misaka.inator.debian.security-upgrades="${DEBIAN_SECURITY_UPGRADES}"
 
-COPY patches/apply_cpython_html_parser_patch.py \
-     patches/apply_cpython_tarfile_patches.py \
-     /tmp/runtime-image-patches/
-COPY security/evidence.json security/openvex.json /usr/share/inator3000/security/
+COPY security/evidence.json /usr/share/inator3000/security/
 
 RUN set -eu; \
     test -n "${IMAGE_REVISION}"; \
@@ -52,14 +48,7 @@ RUN set -eu; \
     done; \
     rm -rf /var/lib/apt/lists/*; \
     test -r /etc/ssl/certs/ca-certificates.crt; \
-    python /tmp/runtime-image-patches/apply_cpython_html_parser_patch.py; \
-    python /tmp/runtime-image-patches/apply_cpython_tarfile_patches.py; \
-    rm -rf /tmp/runtime-image-patches; \
-    chmod 0444 /usr/share/inator3000/security/evidence.json; \
-    chmod 0444 /usr/share/inator3000/security/openvex.json; \
-    rm -f /usr/local/lib/python3.14/html/__pycache__/parser*.pyc; \
-    rm -f /usr/local/lib/python3.14/__pycache__/tarfile*.pyc; \
-    python -c "from html.parser import HTMLParser; import inspect, tarfile; parser = HTMLParser(); assert hasattr(parser, '_pending'); seek = inspect.getsource(tarfile._Stream.seek); links = inspect.getsource(tarfile.TarFile.makelink_with_filter); assert 'if not data:' in seek; assert 'unfiltered.replace(name=tarinfo.name, deep=False)' in links"
+    chmod 0444 /usr/share/inator3000/security/evidence.json
 
 FROM patched-python AS runtime
 
@@ -67,7 +56,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG RUNTIME_VERSION=3.14.6-r2
+ARG RUNTIME_VERSION=3.14.8-r5
 ARG SECURITY_EVIDENCE_SHA256
 
 LABEL org.opencontainers.image.title="inator3000 Python runtime" \
@@ -98,7 +87,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG BUILDER_VERSION=3.14.6-uv0.11.32-r2
+ARG BUILDER_VERSION=3.14.8-uv0.11.32-r5
 ARG UV_VERSION=0.11.32
 ARG UV_SHA256
 ARG SECURITY_EVIDENCE_SHA256
@@ -255,7 +244,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG NODE_BUILDER_VERSION=22.23.2-npm12.0.2-r1
+ARG NODE_BUILDER_VERSION=22.23.2-npm12.0.2-r4
 ARG NODE_VERSION=22.23.2
 ARG NODE_UPSTREAM_NPM_VERSION=10.9.8
 ARG NPM_VERSION=12.0.2
@@ -369,7 +358,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG NODE_RUNTIME_VERSION=22.23.2-r1
+ARG NODE_RUNTIME_VERSION=22.23.2-r4
 ARG NODE_VERSION=22.23.2
 
 ENV NODE_ENV=production
@@ -414,7 +403,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.6-r2-node22.23.2-r1
+ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.8-r5-node22.23.2-r4
 ARG NODE_VERSION=22.23.2
 ARG NODE_UPSTREAM_NPM_VERSION=10.9.8
 ARG NODE_OPENSSL_VERSION=3.5.7

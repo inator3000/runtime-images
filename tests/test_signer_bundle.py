@@ -853,21 +853,7 @@ class SignerBundleTests(unittest.TestCase):
                 document["matches"][0]["vulnerability"]["id"], "CVE-UNFIXED"
             )
 
-    def test_tracked_openvex_and_backports_form_exact_evidence(self) -> None:
-        vex_payload = (Path(__file__).parents[1] / "security/openvex.json").read_bytes()
-        evidence_payload = (
-            Path(__file__).parents[1] / "security/evidence.json"
-        ).read_bytes()
-        vex = signer_bundle._validate_openvex(vex_payload)
-        declarations = vex["declarations"]
-        self.assertIsInstance(declarations, list)
-        assert isinstance(declarations, list)
-        evidence = signer_bundle._validate_security_evidence(
-            evidence_payload, declarations=declarations
-        )
-        self.assertEqual(len(declarations), 3)
-        self.assertEqual(len(evidence["patches"]), 3)
-
+    def test_openvex_version_must_be_a_positive_integer(self) -> None:
         invalid = vex_document()
         invalid["version"] = True
         with self.assertRaisesRegex(BundleError, "positive integer"):

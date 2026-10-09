@@ -1,35 +1,13 @@
 {
   "schemaVersion": 1,
   "python": {
-    "version": "3.14.6",
-    "upstreamImage": "python:3.14.6-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6"
+    "version": "3.14.8",
+    "upstreamImage": "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
   },
   "uv": {
     "version": "0.11.32",
     "artifactSha256": "3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4",
     "artifact": "uv-0.11.32-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
   },
-  "backports": [
-    {
-      "vulnerability": "CVE-2026-15308",
-      "upstreamCommit": "07efb08123ba9367a7107325adb9d5626dca1ca9",
-      "path": "/usr/local/lib/python3.14/html/parser.py",
-      "originalSha256": "b8393a95226ab2d01024e5c9f78e3a83cf0b97b22d5be48f90ef6c0fc1bbb80b",
-      "patchedSha256": "951b46301862483dbcb3debbbd39b4cef3b85ebe488f86cc2ff667f834dfe523"
-    },
-    {
-      "vulnerability": "CVE-2026-11940",
-      "upstreamCommit": "79c06bd5c6afa3c440d50faf7ee1b147c8832b4c",
-      "path": "/usr/local/lib/python3.14/tarfile.py",
-      "originalSha256": "6b2bef66f42b7b73a8b0d2100b3a5d74c32a550fa82c55b75d7abb79a76504f4",
-      "patchedSha256": "cd40ce00679141627abfea49e2b9fa8245b6af1cdf1e29cb0e45559d08090635"
-    },
-    {
-      "vulnerability": "CVE-2026-11972",
-      "upstreamCommit": "e86666c9dd256d52d0fbef6feb1ea4a51768fdec",
-      "path": "/usr/local/lib/python3.14/tarfile.py",
-      "originalSha256": "6b2bef66f42b7b73a8b0d2100b3a5d74c32a550fa82c55b75d7abb79a76504f4",
-      "patchedSha256": "cd40ce00679141627abfea49e2b9fa8245b6af1cdf1e29cb0e45559d08090635"
-    }
-  ]
+  "backports": []
 }

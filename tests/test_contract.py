@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import runpy
 import unittest
 from pathlib import Path
 
@@ -33,7 +32,7 @@ class RuntimeImageContractTests(unittest.TestCase):
 
     def test_manifest_is_exact_and_coherent(self) -> None:
         resolved = values(load())
-        self.assertEqual(resolved["PYTHON_VERSION"], "3.14.6")
+        self.assertEqual(resolved["PYTHON_VERSION"], "3.14.8")
         self.assertEqual(resolved["UV_VERSION"], "0.11.32")
         self.assertEqual(
             resolved["UV_SHA256"],
@@ -53,10 +52,10 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NODE_DEBIAN_SECURITY_UPGRADES"],
             "libpcre2-8-0=10.42-1+deb12u1",
         )
-        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.6-r4")
-        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.6-uv0.11.32-r4")
-        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.6-r4")
-        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.6-r4")
+        self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.8-r5")
+        self.assertEqual(resolved["BUILDER_VERSION"], "3.14.8-uv0.11.32-r5")
+        self.assertEqual(resolved["RELEASE_TAG"], "python-3.14.8-r5")
+        self.assertEqual(resolved["PYTHON_RELEASE_TAG"], "python-3.14.8-r5")
         self.assertEqual(resolved["NODE_VERSION"], "22.23.2")
         self.assertEqual(resolved["NODE_UPSTREAM_NPM_VERSION"], "10.9.8")
         self.assertEqual(resolved["NPM_VERSION"], "12.0.2")
@@ -100,15 +99,15 @@ class RuntimeImageContractTests(unittest.TestCase):
             resolved["NODE_CA_BUNDLE_SHA256"],
             "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
         )
-        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r3")
-        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r3")
+        self.assertEqual(resolved["NODE_RELEASE_TAG"], "node-22.23.2-r4")
+        self.assertEqual(resolved["NODE_RUNTIME_TAG"], "22.23.2-r4")
         self.assertEqual(
             resolved["NODE_BUILDER_TAG"],
-            "22.23.2-npm12.0.2-r3",
+            "22.23.2-npm12.0.2-r4",
         )
         self.assertEqual(
             resolved["PYTHON_NODE_RUNTIME_TAG"],
-            "python3.14.6-r4-node22.23.2-r3",
+            "python3.14.8-r5-node22.23.2-r4",
         )
         self.assertRegex(
             resolved["COSIGN_IMAGE"],
@@ -155,56 +154,15 @@ class RuntimeImageContractTests(unittest.TestCase):
             {"corepack", "npm", "npx", "yarn", "yarnpkg"},
         )
 
-    def test_security_evidence_and_vex_cover_exact_backports(self) -> None:
+    def test_security_evidence_describes_the_unpatched_upstream_python(self) -> None:
+        # Python 3.14.8 already contains every fix this repository used to
+        # backport, so the runtime ships upstream CPython unmodified and its
+        # embedded evidence must say so: the exact upstream image and no
+        # backports. A future backport adds its patch, evidence entry and
+        # OpenVEX statement together.
         evidence = json.loads((ROOT / "security/evidence.json").read_text())
-        vex = json.loads((ROOT / "security/openvex.json").read_text())
         manifest = json.loads((ROOT / "versions.json").read_text())
-        html_patch = runpy.run_path(
-            ROOT / "patches/apply_cpython_html_parser_patch.py",
-            run_name="contract_html_patch",
-        )
-        tar_patch = runpy.run_path(
-            ROOT / "patches/apply_cpython_tarfile_patches.py",
-            run_name="contract_tar_patch",
-        )
-        expected = {"CVE-2026-15308", "CVE-2026-11940", "CVE-2026-11972"}
-        self.assertEqual(
-            {item["vulnerability"] for item in evidence["backports"]},
-            expected,
-        )
-        self.assertEqual(
-            {item["vulnerability"]["name"] for item in vex["statements"]},
-            expected,
-        )
-        for item in evidence["backports"]:
-            self.assertRegex(item["upstreamCommit"], r"^[0-9a-f]{40}$")
-            self.assertRegex(item["originalSha256"], r"^[0-9a-f]{64}$")
-            self.assertRegex(item["patchedSha256"], r"^[0-9a-f]{64}$")
-        evidence_by_cve = {
-            item["vulnerability"]: item for item in evidence["backports"]
-        }
-        self.assertEqual(
-            evidence_by_cve["CVE-2026-15308"]["upstreamCommit"],
-            html_patch["UPSTREAM_COMMIT"],
-        )
-        self.assertEqual(
-            evidence_by_cve["CVE-2026-15308"]["originalSha256"],
-            html_patch["ORIGINAL_SHA256"],
-        )
-        self.assertEqual(
-            evidence_by_cve["CVE-2026-15308"]["patchedSha256"],
-            html_patch["PATCHED_SHA256"],
-        )
-        for cve, commit in tar_patch["UPSTREAM_COMMITS"].items():
-            self.assertEqual(evidence_by_cve[cve]["upstreamCommit"], commit)
-            self.assertEqual(
-                evidence_by_cve[cve]["originalSha256"],
-                tar_patch["ORIGINAL_SHA256"],
-            )
-            self.assertEqual(
-                evidence_by_cve[cve]["patchedSha256"],
-                tar_patch["PATCHED_SHA256"],
-            )
+        self.assertEqual(evidence["schemaVersion"], 1)
         self.assertEqual(
             evidence["python"],
             {
@@ -217,27 +175,7 @@ class RuntimeImageContractTests(unittest.TestCase):
             evidence["uv"]["artifactSha256"],
             manifest["uv"]["sha256"],
         )
-        for statement in vex["statements"]:
-            self.assertEqual(statement["status"], "fixed")
-            self.assertEqual(
-                statement["products"],
-                [{"@id": "pkg:generic/python@3.14.6"}],
-            )
-
-    def test_existing_release_attestation_target_is_exact(self) -> None:
-        target = json.loads((ROOT / "security/attestation-target.json").read_text())
-        self.assertEqual(
-            target["image"],
-            "gitea.misaka.ai/inator3000/python-runtime@"
-            "sha256:3fd3cda777f8a69eb117b10216bdea80"
-            "c821fcf53a57b9d718cd81d841ed2fb3",
-        )
-        self.assertNotIn("tag", target)
-        self.assertEqual(target["predicate"], "security/openvex.json")
-        self.assertEqual(
-            target["predicateSha256"],
-            hashlib.sha256((ROOT / target["predicate"]).read_bytes()).hexdigest(),
-        )
+        self.assertEqual(evidence["backports"], [])
 
 
 if __name__ == "__main__":

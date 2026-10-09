@@ -2,9 +2,9 @@
 
 Shared, digest-pinned Python and Node images for the inator3000 fleet:
 
-- `python-runtime`: patched CPython, CA roots, standard environment and UID/GID
+- `python-runtime`: upstream CPython, CA roots, standard environment and UID/GID
   `10001`, without `pip`, `uv`, compilers or build tooling.
-- `python-builder`: the same patched CPython ABI plus an exact `uv` version.
+- `python-builder`: the same CPython ABI plus an exact `uv` version.
 - `node-builder`: Node 22.23.2 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
 - `node-runtime`: Node 22.23.2, CA roots and UID/GID `10001`, with npm, npx,
@@ -106,9 +106,16 @@ keeps the independently verified staged digest as the sole released identity.
 Registry tag immutability is useful defense in depth, but it is not part of the
 trust contract and cannot block digest-only publication or installation.
 
-The base OpenVEX and source-hash evidence describe CPython remediation. Final
-application images are still scanned independently by `ci-kit`; application
-dependencies and app-specific exceptions do not belong here.
+The embedded `security/evidence.json` describes CPython remediation: the
+exact upstream image and every backported security commit with its original and
+patched source hashes. Python 3.14.8 (`python-3.14.8-r5`) carries no backports:
+every fix earlier revisions applied to 3.14.6 is part of the 3.14.8 release, so
+the evidence lists none and there is no OpenVEX document. A future backport adds
+its patch, its evidence entry and a `fixed` OpenVEX statement together, and
+restores the signed OpenVEX attestation that revisions up to `python-3.14.6-r4`
+published. Final application images are still scanned independently by
+`ci-kit`; application dependencies and app-specific exceptions do not belong
+here.
 
 ## Hermetic signer runtime
 
@@ -118,6 +125,13 @@ immutable registry wheel and SHA-256 hash, together with exact PyPI URLs and
 hashes for `cryptography`, `cffi`, and `pycparser`. The image build fetches no
 unlisted Python wheels, installs without dependency resolution, and runs the
 deterministic signing self-test before producing the image.
+
+The signer scan still requires the tracked OpenVEX snapshot and at least one
+backport, so the published signer stays `signer-3.14.6-r12` (built on the
+`python-3.14.6-r4` base) and a `signer-*` tag cut from a revision without
+`security/openvex.json` fails closed. Moving the signer to the backport-free
+3.14.8 base is a separate change. The `signer` version string is derived from
+`python.version`, so it reads 3.14.8 here before that signer exists.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the
@@ -167,7 +181,7 @@ dedicated signer runner downloads the exact package selected by `ci-kit`; it
 does not need a Docker socket.
 
 Every published target carries digest-bound BuildKit provenance and an SBOM.
-The Python runtime also embeds read-only backport evidence, removes
+The Python runtime also embeds read-only remediation evidence, removes
 `pip`/`ensurepip`, and defaults to UID/GID `10001`. The Python builder installs
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
@@ -204,10 +218,12 @@ boundary prematurely. `node-runtime` is available for a standalone worker but
 must not be substituted for the hybrid image while the helpers remain Python
 subprocesses.
 
-The runtime OpenVEX is also published as a Cosign-signed, digest-bound in-toto
-attestation. Gitea does not expose OCI referrers, so the exact-pinned Cosign
-client uses the classic `sha256-<digest>.att` attachment with public
-Rekor/signing services explicitly disabled. `ci-kit` owns the trust anchor and
-validates the signature, exact subject digest, OpenVEX predicate, embedded
-evidence, and effective patched files before using the VEX in a final-image
-scan.
+When the runtime carries backports, its OpenVEX is also published as a
+Cosign-signed, digest-bound in-toto attestation (`scripts/publish_attestation.sh`).
+Gitea does not expose OCI referrers, so the exact-pinned Cosign client uses the
+classic `sha256-<digest>.att` attachment with public Rekor/signing services
+explicitly disabled. `ci-kit` owns the trust anchor and validates the signature,
+exact subject digest, OpenVEX predicate, embedded evidence, and effective
+patched files before using the VEX in a final-image scan. A runtime without
+backports, such as `python-3.14.8-r5`, publishes no attestation; `ci-kit` still
+verifies its digest, lineage and embedded evidence.

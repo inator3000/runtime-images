@@ -31,9 +31,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/manifest.py json >/dev/null
-          python3 scripts/attestation_target.py json >/dev/null
           python3 -m unittest discover -s tests -v
-          python3 -m compileall -q patches scripts tests
+          python3 -m compileall -q scripts tests
           bash -n \
             scripts/run_signer_bundle_tool.sh \
             scripts/scan_signer_bundle.sh \
@@ -84,9 +83,8 @@ jobs:
           ci_image_tag="sha-${GITHUB_SHA}"
           [[ "${ci_image_tag}" =~ ^sha-[0-9a-f]{40}$ ]]
           printf 'CI_IMAGE_TAG=%s\n' "${ci_image_tag}" >> "${GITHUB_ENV}"
-          python3 scripts/attestation_target.py json >/dev/null
           python3 -m unittest discover -s tests -v
-          python3 -m compileall -q patches scripts tests
+          python3 -m compileall -q scripts tests
           bash -n \
             scripts/run_signer_bundle_tool.sh \
             scripts/scan_signer_bundle.sh \
@@ -212,7 +210,6 @@ jobs:
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
-          vex-file: security/openvex.json
 
       - name: Scan exact builder image
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
@@ -223,7 +220,6 @@ jobs:
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
-          vex-file: security/openvex.json
 
       - name: Scan exact Node runtime image
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
@@ -254,7 +250,6 @@ jobs:
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
           scanner-image: ${{ env.GRYPE_IMAGE }}
-          vex-file: security/openvex.json
 
       - name: Remove local canary tags
         if: ${{ always() }}
@@ -610,14 +605,13 @@ jobs:
             local app="${1:?app is required}"
             local image="${2:?image is required}"
             local version="${3:?version is required}"
-            local vex="${4:-}"
             local scan_image="${image%:*}:sha-${RELEASE_SHA}"
             docker tag "${image}" "${scan_image}"
             CI_KIT_ROOT="${CI_KIT_PUBLISH_ROOT}" \
             CI_APP_NAME="${app}" CI_COMMIT_SHA="${RELEASE_SHA}" \
             CI_DEPLOY_DIR="${SOURCE_ROOT}" CI_GRYPE_IMAGE="${GRYPE_IMAGE}" \
             CI_IMAGE_SCAN_POLICY=block-fixable-high-critical \
-            CI_IMAGE_SCAN_VEX_FILE="${vex}" APP_IMAGE="${scan_image}" \
+            APP_IMAGE="${scan_image}" \
             APP_REVISION="${RELEASE_SHA}" APP_VERSION="${version}" \
               bash "${CI_KIT_PUBLISH_ROOT}/scripts/image_scan.sh"
             docker image rm "${scan_image}" >/dev/null
@@ -626,10 +620,10 @@ jobs:
             refs/tags/python-*)
               scan_image python-runtime \
                 "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}" \
-                "${RUNTIME_VERSION}" security/openvex.json
+                "${RUNTIME_VERSION}"
               scan_image python-builder \
                 "gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}" \
-                "${BUILDER_VERSION}" security/openvex.json
+                "${BUILDER_VERSION}"
               ;;
             refs/tags/node-*)
               scan_image node-runtime \
@@ -640,7 +634,7 @@ jobs:
                 "${NODE_BUILDER_VERSION}"
               scan_image python-node-runtime \
                 "gitea.misaka.ai/inator3000/python-node-runtime:${PYTHON_NODE_RUNTIME_TAG}" \
-                "${PYTHON_NODE_RUNTIME_VERSION}" security/openvex.json
+                "${PYTHON_NODE_RUNTIME_VERSION}"
               ;;
             *) exit 1 ;;
           esac
@@ -795,14 +789,12 @@ jobs:
             --protected true --family python --family node)"
           test "${actual_tag}" = "${event_tag}"
 
-      - name: Promote verified Python indexes and OpenVEX
+      - name: Promote verified Python indexes
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
         env:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
-          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           RELEASE_SHA: ${{ gitea.sha }}
         run: |
           set -euo pipefail
@@ -824,27 +816,18 @@ jobs:
             "${RELEASE_RUNNER_EVIDENCE_SHA256}" \
             "${RELEASE_AUTHORITY_EVIDENCE_SHA256}" \
             "${RELEASE_AUTHORITY_EVIDENCE_URI}")"
-          attestation_ref="$(scripts/publish_attestation.sh \
-            "${runtime_ref}" "${SOURCE_ROOT}/security/openvex.json" \
-            "${SOURCE_ROOT}/security/cosign.pub" \
-            "${COSIGN_IMAGE}" "${CI_KIT_PUBLISH_ROOT}")"
           python3 scripts/verify_release_reference.py \
             --repository gitea.misaka.ai/inator3000/python-runtime \
             "${runtime_ref}" >/dev/null
           python3 scripts/verify_release_reference.py \
             --repository gitea.misaka.ai/inator3000/python-builder \
             "${builder_ref}" >/dev/null
-          python3 scripts/verify_release_reference.py \
-            --repository gitea.misaka.ai/inator3000/python-runtime \
-            "${attestation_ref}" >/dev/null
           {
             echo "## Immutable Python base images"
             echo
             echo "\`PYTHON_RUNTIME_IMAGE=${runtime_ref}\`"
             echo
             echo "\`PYTHON_BUILDER_IMAGE=${builder_ref}\`"
-            echo
-            echo "\`PYTHON_RUNTIME_OPENVEX_ATTESTATION=${attestation_ref}\`"
             echo
             echo "\`RELEASE_RUNNER_EVIDENCE_SHA256=${RELEASE_RUNNER_EVIDENCE_SHA256}\`"
             echo
