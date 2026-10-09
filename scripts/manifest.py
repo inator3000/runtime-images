@@ -31,7 +31,7 @@ DEBIAN_SECURITY_PACKAGES = (
 )
 # The Node images stay on the upstream Debian 12 slim base and get the same
 # treatment for the packages Grype flags there.
-NODE_DEBIAN_SECURITY_PACKAGES = ("libpcre2-8-0",)
+NODE_DEBIAN_SECURITY_PACKAGES = ("perl-base", "libpcre2-8-0")
 
 
 def _security_upgrades(
