@@ -50,7 +50,7 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
         self.assertEqual(
             resolved["NODE_DEBIAN_SECURITY_UPGRADES"],
-            "libpcre2-8-0=10.42-1+deb12u1",
+            "libpcre2-8-0=10.42-1+deb12u2",
         )
         self.assertEqual(resolved["RUNTIME_VERSION"], "3.14.8-r5")
         self.assertEqual(resolved["BUILDER_VERSION"], "3.14.8-uv0.11.32-r5")

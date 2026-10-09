@@ -198,7 +198,7 @@ ARG NODE_OPENSSL_VERSION=3.5.7
 ARG NODE_CA_BUNDLE_SHA256
 ARG NODE_SECURITY_EVIDENCE_SHA256
 # Exact Debian 12 security builds installed over the upstream Node slim image.
-ARG NODE_DEBIAN_SECURITY_UPGRADES=libpcre2-8-0=10.42-1+deb12u1
+ARG NODE_DEBIAN_SECURITY_UPGRADES=libpcre2-8-0=10.42-1+deb12u2
 
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
