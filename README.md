@@ -142,10 +142,15 @@ the backport-free 3.14.8 base; the earlier `signer-3.14.6-r12` was cut on
 
 Before each signer release, refresh `grype.database` in `versions.json` to the
 current `https://grype.anchore.io/databases/v6/latest.json` entry (`built`,
-`schemaVersion`, `path`, `checksum`) and `ciKit.revision` (with the
-`local-image-scan` pins in `publish.yml`, which must name the same revision) to
-the current ci-kit main. The scan refuses a database built more than seven days
-before it runs.
+`schemaVersion`, `path`, `checksum`). The scan refuses a database built more
+than seven days before it runs.
+
+`ciKit.revision` and the `local-image-scan` pins in `publish.yml` must name the
+same ci-kit revision. They stay at `96844c0` for now: from ci-kit `d05a4ff` on,
+`image_scan.sh` runs its Python through uv, and the release runner role is
+provisioned without uv, so a newer pin would pass pull requests (on the build
+runner) and fail the `python-*`/`node-*` publish scan. Move them only after the
+release role has uv and Python 3.14.8.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the
