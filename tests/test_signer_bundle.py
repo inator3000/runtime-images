@@ -722,6 +722,46 @@ class SignerBundleTests(unittest.TestCase):
                     root, sbom, [], ignored_matches=[ignored_match()], openvex=False
                 )
 
+    def test_grype_output_without_ignored_matches_is_an_empty_list(self) -> None:
+        # Grype leaves ignoredMatches out of its JSON when nothing was ignored,
+        # which is every scan without OpenVEX (signer-3.14.8-r13 failed on it).
+        for openvex, accepted in ((False, True), (True, False)):
+            with (
+                self.subTest(openvex=openvex),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                source = root / "source.tar"
+                source_tar(source, openvex=openvex)
+                _, sbom = self.build(root, source, f"no-ignored-{openvex}")
+                raw = root / "raw-grype.json"
+                raw.write_text(json.dumps({"matches": []}), encoding="utf-8")
+                if openvex:
+                    vex, evidence = self.vex_evidence(root)
+                else:
+                    vex, evidence = None, self.evidence_without_backports(root)
+                arguments = dict(
+                    raw=raw,
+                    output=root / "scan.json",
+                    sbom=sbom,
+                    scanner_image=GRYPE_IMAGE,
+                    database_url=GRYPE_DB_URL,
+                    database_sha256=GRYPE_DB_SHA256,
+                    database_built=GRYPE_DB_BUILT,
+                    database_schema=GRYPE_DB_SCHEMA,
+                    vex=vex,
+                    security_evidence=evidence,
+                    source_revision=REVISION,
+                    now=SCANNED_AT,
+                )
+                if accepted:
+                    canonicalize_scan(**arguments)
+                    document = json.loads((root / "scan.json").read_bytes())
+                    self.assertEqual(document["vex"]["suppressions"], [])
+                else:
+                    with self.assertRaisesRegex(BundleError, "ignoredMatches"):
+                        canonicalize_scan(**arguments)
+
     def test_backports_without_openvex_are_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -134,8 +134,10 @@ deterministic signing self-test before producing the image.
 
 The signer is built from this revision's Python base, so it carries the same
 OpenSSL, Debian security upgrades and CPython as the current `python-*` release.
-`signer-3.14.8-r13` (version `3.14.8-agent-kit0.9.0-r13`) is the first signer on
-the backport-free 3.14.8 base; the earlier `signer-3.14.6-r12` was cut on
+`signer-3.14.8-r14` (version `3.14.8-agent-kit0.9.0-r14`) is the first signer on
+the backport-free 3.14.8 base (the `signer-3.14.8-r13` run stopped before
+publishing anything: Grype omits an empty `ignoredMatches`, which the scan
+did not accept yet); the earlier `signer-3.14.6-r12` was cut on
 2026-09-24 from the `python-3.14.6-r3` contents and lacks every fix since. The
 `signer` version string is derived from `python.version`, `signer.agentKit` and
 `signer.revision`; bump the revision for every signer release.

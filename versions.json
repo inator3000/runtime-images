@@ -85,7 +85,7 @@
     }
   },
   "signer": {
-    "revision": 13,
+    "revision": 14,
     "agentKit": {
       "version": "0.9.0",
       "revision": "da1fbb611766d26e6f163411e9a450c3b5ef88cf",
