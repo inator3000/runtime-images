@@ -132,12 +132,20 @@ hashes for `cryptography`, `cffi`, and `pycparser`. The image build fetches no
 unlisted Python wheels, installs without dependency resolution, and runs the
 deterministic signing self-test before producing the image.
 
-The signer scan still requires the tracked OpenVEX snapshot and at least one
-backport, so the published signer stays `signer-3.14.6-r12` (built on the
-`python-3.14.6-r4` base) and a `signer-*` tag cut from a revision without
-`security/openvex.json` fails closed. Moving the signer to the backport-free
-3.14.8 base is a separate change. The `signer` version string is derived from
-`python.version`, so it reads 3.14.8 here before that signer exists.
+The signer is built from this revision's Python base, so it carries the same
+OpenSSL, Debian security upgrades and CPython as the current `python-*` release.
+`signer-3.14.8-r13` (version `3.14.8-agent-kit0.9.0-r13`) is the first signer on
+the backport-free 3.14.8 base; the earlier `signer-3.14.6-r12` was cut on
+2026-09-24 from the `python-3.14.6-r3` contents and lacks every fix since. The
+`signer` version string is derived from `python.version`, `signer.agentKit` and
+`signer.revision`; bump the revision for every signer release.
+
+Before each signer release, refresh `grype.database` in `versions.json` to the
+current `https://grype.anchore.io/databases/v6/latest.json` entry (`built`,
+`schemaVersion`, `path`, `checksum`) and `ciKit.revision` (with the
+`local-image-scan` pins in `publish.yml`, which must name the same revision) to
+the current ci-kit main. The scan refuses a database built more than seven days
+before it runs.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the
@@ -150,11 +158,14 @@ Grype image scans that SPDX document using the exact downloaded database
 archive declared by `versions.json`. The job also proves that the same database
 detects a known fixable Critical fixture. The scan applies one immutable
 OpenVEX snapshot from the exact source revision and records every ignored
-finding in canonical evidence. A suppression is accepted only when a tracked
+finding in canonical evidence. When the exact source revision has no
+`security/openvex.json` (no backports), the scan applies no VEX, accepts no
+ignored finding, and the release records a null OpenVEX identity; a rootfs that
+still carries an OpenVEX document is then refused. A suppression is accepted only when a tracked
 fixed CVE/product declaration matches one fixable High/Critical finding below
 `/usr/local`, the security backport evidence matches it one-to-one, and the
 normalized rootfs contains the exact patched bytes. Any remaining fixable
-High/Critical finding blocks publication. OpenVEX and backport hashes are bound
+High/Critical finding blocks publication. OpenVEX (when present) and backport hashes are bound
 into the scan, release metadata, and SLSA materials. Publication then produces
 a standalone, deterministic rootfs bundle
 authorized by the matching protected `signer-*` tag. The generic package

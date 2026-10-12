@@ -202,54 +202,49 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@5581892844ba12783fdb11e3b824b6b243680b51
         with:
           app-name: python-runtime
           image: gitea.misaka.ai/inator3000/python-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@5581892844ba12783fdb11e3b824b6b243680b51
         with:
           app-name: python-builder
           image: gitea.misaka.ai/inator3000/python-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@5581892844ba12783fdb11e3b824b6b243680b51
         with:
           app-name: node-runtime
           image: gitea.misaka.ai/inator3000/node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@5581892844ba12783fdb11e3b824b6b243680b51
         with:
           app-name: node-builder
           image: gitea.misaka.ai/inator3000/node-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Python + Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@5581892844ba12783fdb11e3b824b6b243680b51
         with:
           app-name: python-node-runtime
           image: gitea.misaka.ai/inator3000/python-node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Remove local canary tags
         if: ${{ always() }}

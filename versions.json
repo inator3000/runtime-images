@@ -66,7 +66,7 @@
     }
   },
   "ciKit": {
-    "revision": "96844c064b05ff35a96954c8fd5a724f9fb74f96"
+    "revision": "5581892844ba12783fdb11e3b824b6b243680b51"
   },
   "cosign": {
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",
@@ -78,24 +78,24 @@
   "grype": {
     "image": "anchore/grype:v0.117.0@sha256:ddf9e9f204049f3a4a0955ef70873cabab6a31432125ad4f20a490b54950a253",
     "database": {
-      "schemaVersion": "v6.1.9",
-      "built": "2026-08-28T09:21:39Z",
-      "url": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9_2026-08-28T02:58:52Z_1787908899.tar.zst",
-      "sha256": "e97c0e5e87c834bde464f3039da3a142cc0874c097681d87fe8a2e910a64c5cb"
+      "schemaVersion": "v6.1.10",
+      "built": "2026-10-11T06:30:42Z",
+      "url": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-10-11T00:37:11Z_1791700242.tar.zst",
+      "sha256": "a1e7eb21958172e46e2bb6db02e72d68eb4efd4b17d0c43fba5e56ae73d0a196"
     }
   },
   "signer": {
-    "revision": 12,
+    "revision": 13,
     "agentKit": {
-      "version": "0.4.0",
-      "revision": "756d3aea7a713ef1a352d7e63d448cdd5c9ec752",
-      "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.4.0/inator_agent_kit-0.4.0-py3-none-any.whl",
-      "sha256": "08a639b6f023fed44b39dc1563939a5f2fbe9006208800fec8a7d16800826f8f"
+      "version": "0.9.0",
+      "revision": "da1fbb611766d26e6f163411e9a450c3b5ef88cf",
+      "artifact": "https://gitea.misaka.ai/api/packages/inator3000/pypi/files/inator-agent-kit/0.9.0/inator_agent_kit-0.9.0-py3-none-any.whl",
+      "sha256": "3a1ca869b76bc87d0d2a415619cfe4c76b208d89ab963838207da9574fa452f8"
     },
     "cryptography": {
-      "version": "50.0.1",
-      "artifact": "https://files.pythonhosted.org/packages/57/26/e6d4fc8512a51a5f9ee7bfdbfb853bce1197087df40c9ad993ad370b846f/cryptography-50.0.1-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
-      "sha256": "ff838d62ec1bfce4f9ba7fa16f4a7b554cd8d0c299e6be37502161a660c84eef"
+      "version": "50.0.2",
+      "artifact": "https://files.pythonhosted.org/packages/21/69/64cef1f702bf6657e0cc186ed1a2891d50d29fb41586b254e1c07adea261/cryptography-50.0.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "630ebfea3bf689d075f82316324ff7433dc447fe6bc1bfc76524b74b4a9567d2"
     },
     "cffi": {
       "version": "2.1.1",
