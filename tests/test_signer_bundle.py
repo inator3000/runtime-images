@@ -759,7 +759,9 @@ class SignerBundleTests(unittest.TestCase):
                     document = json.loads((root / "scan.json").read_bytes())
                     self.assertEqual(document["vex"]["suppressions"], [])
                 else:
-                    with self.assertRaisesRegex(BundleError, "ignoredMatches"):
+                    with self.assertRaisesRegex(
+                        BundleError, "did not match an ignored vulnerability"
+                    ):
                         canonicalize_scan(**arguments)
 
     def test_backports_without_openvex_are_refused(self) -> None:

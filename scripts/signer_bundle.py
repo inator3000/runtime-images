@@ -1236,9 +1236,10 @@ def canonicalize_scan(
         name="raw Grype scan",
     )
     matches = document.get("matches")
-    # Grype omits an empty ignoredMatches. Without OpenVEX nothing can be
-    # ignored, so its absence means none; with OpenVEX the key must be there.
-    ignored_matches = document.get("ignoredMatches", [] if vex is None else None)
+    # Grype omits an empty ignoredMatches. Without OpenVEX that is every scan;
+    # with OpenVEX it means no statement applied, which the declaration
+    # coverage check below reports as such.
+    ignored_matches = document.get("ignoredMatches", [])
     if not isinstance(matches, list) or not isinstance(ignored_matches, list):
         raise BundleError("raw Grype scan lacks matches or ignoredMatches")
     normalized = [_canonical_match(match) for match in matches]
