@@ -91,10 +91,22 @@ security_evidence="${signer_source_root}/security/evidence.json"
   echo "fixable vulnerability integration fixture is unsafe" >&2
   exit 1
 }
-[ -f "${openvex}" ] && [ ! -L "${openvex}" ] || {
-  echo "tracked OpenVEX document is unsafe" >&2
-  exit 1
-}
+# OpenVEX exists only while the runtime carries backports. The exact release
+# revision decides; the checkout must agree with it either way.
+if git -C "${signer_source_root}" cat-file -e \
+    "${source_revision}:security/openvex.json" 2>/dev/null; then
+  has_openvex=true
+  [ -f "${openvex}" ] && [ ! -L "${openvex}" ] || {
+    echo "tracked OpenVEX document is unsafe" >&2
+    exit 1
+  }
+else
+  has_openvex=false
+  [ ! -e "${openvex}" ] && [ ! -L "${openvex}" ] || {
+    echo "OpenVEX document is not part of the exact release revision" >&2
+    exit 1
+  }
+fi
 [ -f "${security_evidence}" ] && [ ! -L "${security_evidence}" ] || {
   echo "tracked security evidence is unsafe" >&2
   exit 1
@@ -129,21 +141,28 @@ vex_snapshot="${scan_root}/openvex.json"
 evidence_snapshot="${scan_root}/security-evidence.json"
 mkdir -m 700 -- "${database_cache}"
 
-git -C "${signer_source_root}" cat-file blob \
-  "${source_revision}:security/openvex.json" > "${vex_snapshot}"
+vex_scan_arguments=()
+vex_canonical_arguments=()
+if [ "${has_openvex}" = true ]; then
+  git -C "${signer_source_root}" cat-file blob \
+    "${source_revision}:security/openvex.json" > "${vex_snapshot}"
+  chmod 444 -- "${vex_snapshot}"
+  [ "$(stat -c '%s' -- "${vex_snapshot}")" -le $((1024 * 1024)) ] || {
+    echo "tracked OpenVEX exceeds 1 MiB" >&2
+    exit 1
+  }
+  cmp --silent "${openvex}" "${vex_snapshot}" || {
+    echo "tracked OpenVEX differs from the exact release revision" >&2
+    exit 1
+  }
+  vex_scan_arguments=(--vex /scan/openvex.json)
+  vex_canonical_arguments=(--vex /scan/openvex.json)
+fi
 git -C "${signer_source_root}" cat-file blob \
   "${source_revision}:security/evidence.json" > "${evidence_snapshot}"
-chmod 444 -- "${vex_snapshot}" "${evidence_snapshot}"
-[ "$(stat -c '%s' -- "${vex_snapshot}")" -le $((1024 * 1024)) ] || {
-  echo "tracked OpenVEX exceeds 1 MiB" >&2
-  exit 1
-}
+chmod 444 -- "${evidence_snapshot}"
 [ "$(stat -c '%s' -- "${evidence_snapshot}")" -le $((1024 * 1024)) ] || {
   echo "tracked security evidence exceeds 1 MiB" >&2
-  exit 1
-}
-cmp --silent "${openvex}" "${vex_snapshot}" || {
-  echo "tracked OpenVEX differs from the exact release revision" >&2
   exit 1
 }
 cmp --silent "${security_evidence}" "${evidence_snapshot}" || {
@@ -273,10 +292,10 @@ docker run --rm \
   -e GRYPE_DB_VALIDATE_AGE=false \
   -v "${database_cache}:/grype-cache:ro" \
   -v "${bundle_directory}:/evidence:ro" \
-  -v "${vex_snapshot}:/input/openvex.json:ro" \
+  -v "${scan_root}:/scan:ro" \
   "${grype_image}" \
   "sbom:/evidence/${sbom_name}" \
-  --vex /input/openvex.json \
+  "${vex_scan_arguments[@]}" \
   --output json > "${raw_scan}"
 docker run --rm \
   --cap-drop ALL \
@@ -303,7 +322,7 @@ docker run --rm \
   --database-sha256 "${database_sha256}" \
   --database-built "${database_built}" \
   --database-schema "${database_schema}" \
-  --vex /scan/openvex.json \
+  "${vex_canonical_arguments[@]}" \
   --security-evidence /scan/security-evidence.json \
   --source-revision "${source_revision}"
 mv -- "${output_partial}" "${output}"

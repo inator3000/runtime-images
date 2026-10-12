@@ -11,7 +11,7 @@ import re
 import tarfile
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from email.parser import BytesParser
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -41,6 +41,10 @@ OPENVEX_CONTEXT = "https://openvex.dev/ns/v0.2.0"
 TRUSTED_VEX_ROOT = PurePosixPath("/usr/local")
 OPENVEX_PATH = "usr/share/inator3000/security/openvex.json"
 SECURITY_EVIDENCE_PATH = "usr/share/inator3000/security/evidence.json"
+# A pinned Grype database only knows what was published before it was built. A
+# release scanned with an older one is blind to every later advisory, so the
+# manifest pin has to be refreshed before each signer release.
+MAX_DATABASE_AGE = timedelta(days=7)
 
 
 class BundleError(RuntimeError):
@@ -636,6 +640,17 @@ def _timestamp(value: object, *, name: str) -> str:
     return timestamp
 
 
+def require_fresh_database(built: str, *, now: datetime) -> None:
+    built_at = datetime.fromisoformat(_timestamp(built, name="Grype database build time"))
+    if built_at > now + timedelta(minutes=5):
+        raise BundleError("Grype database build time is in the future")
+    if now - built_at > MAX_DATABASE_AGE:
+        raise BundleError(
+            f"Grype database built {built} is older than "
+            f"{MAX_DATABASE_AGE.days} days; pin a current database in versions.json"
+        )
+
+
 def _versioned_purl(value: object, *, name: str) -> str:
     purl = _present_string(value, name=name)
     if (
@@ -749,6 +764,20 @@ def _validate_openvex(payload: bytes) -> dict[str, object]:
     }
 
 
+def _optional_openvex(vex: Path | None) -> dict[str, object]:
+    """Validate the tracked OpenVEX, or describe its absence.
+
+    A runtime that carries no backports has no OpenVEX document. Its scan then
+    records no declaration and a null document identity, and the paired
+    security evidence must list no backports.
+    """
+    if vex is None:
+        return {"declarations": [], "document_id": None, "document_sha256": None}
+    return _validate_openvex(
+        _read_bounded(vex, limit=MAX_SECURITY_DOCUMENT_BYTES, name="tracked OpenVEX")
+    )
+
+
 def _validate_security_evidence(
     payload: bytes, *, declarations: list[dict[str, str]]
 ) -> dict[str, object]:
@@ -786,8 +815,10 @@ def _validate_security_evidence(
     _present_string(uv.get("artifact"), name="security evidence uv artifact")
     if not SHA256.fullmatch(str(uv.get("artifactSha256", ""))):
         raise BundleError("security evidence uv digest is invalid")
-    if not isinstance(backports, list) or not backports:
-        raise BundleError("security evidence must contain backports")
+    # Backports and OpenVEX declarations pair one-to-one (checked below), so a
+    # runtime without OpenVEX must list no backports and one with it cannot be empty.
+    if not isinstance(backports, list):
+        raise BundleError("security evidence backports are invalid")
     declared = {
         (str(item["vulnerability"]), str(item["product"])) for item in declarations
     }
@@ -1166,9 +1197,10 @@ def canonicalize_scan(
     database_sha256: str,
     database_built: str,
     database_schema: str,
-    vex: Path,
+    vex: Path | None,
     security_evidence: Path,
     source_revision: str,
+    now: datetime | None = None,
 ) -> None:
     if output.exists():
         raise BundleError(f"refusing to overwrite output: {output}")
@@ -1180,12 +1212,10 @@ def canonicalize_scan(
         raise BundleError("Grype database schema is invalid")
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z", database_built):
         raise BundleError("Grype database build time is invalid")
+    require_fresh_database(database_built, now=now or datetime.now(UTC))
     if not COMMIT.fullmatch(source_revision):
         raise BundleError("signer scan source revision is invalid")
-    vex_payload = _read_bounded(
-        vex, limit=MAX_SECURITY_DOCUMENT_BYTES, name="tracked OpenVEX"
-    )
-    vex_manifest = _validate_openvex(vex_payload)
+    vex_manifest = _optional_openvex(vex)
     declarations_list = vex_manifest["declarations"]
     assert isinstance(declarations_list, list)
     declarations = {
@@ -1318,12 +1348,22 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
             "source_revision",
             "suppressions",
         }
-        or not str(vex.get("document_id", "")).startswith("https://")
-        or not SHA256.fullmatch(str(vex.get("document_sha256", "")))
         or not SHA256.fullmatch(str(vex.get("security_evidence_sha256", "")))
         or not COMMIT.fullmatch(str(vex.get("source_revision", "")))
     ):
         raise BundleError("signer bundle Grype scan contract is invalid")
+    has_openvex = vex.get("document_id") is not None
+    if has_openvex and (
+        not str(vex.get("document_id", "")).startswith("https://")
+        or not SHA256.fullmatch(str(vex.get("document_sha256", "")))
+    ):
+        raise BundleError("signer bundle Grype scan contract is invalid")
+    if not has_openvex and (
+        vex.get("document_sha256") is not None
+        or vex.get("declarations") != []
+        or vex.get("suppressions") != []
+    ):
+        raise BundleError("signer bundle scan without OpenVEX must declare nothing")
     if matches != sorted(matches, key=canonical_json):
         raise BundleError("signer bundle Grype matches are not sorted")
     if any(left == right for left, right in pairwise(matches)):
@@ -1343,7 +1383,9 @@ def _validate_scan(payload: bytes) -> dict[str, object]:
             blocking.append(match)
     declarations_value = vex.get("declarations")
     suppressions_value = vex.get("suppressions")
-    if not isinstance(declarations_value, list) or not declarations_value:
+    if not isinstance(declarations_value, list) or (
+        has_openvex and not declarations_value
+    ):
         raise BundleError("signer bundle OpenVEX declarations are invalid")
     if declarations_value != sorted(declarations_value, key=canonical_json):
         raise BundleError("signer bundle OpenVEX declarations are not sorted")
@@ -1595,7 +1637,7 @@ def attest(
     provenance: Path,
     checksums: Path,
     versions: Path,
-    vex: Path,
+    vex: Path | None,
     security_evidence: Path,
 ) -> None:
     for output in (metadata, provenance, checksums):
@@ -1614,10 +1656,7 @@ def attest(
     scan_payload = _read_bounded(
         scan, limit=MAX_JSON_BYTES, name="signer bundle Grype scan"
     )
-    vex_payload = _read_bounded(
-        vex, limit=MAX_SECURITY_DOCUMENT_BYTES, name="tracked OpenVEX"
-    )
-    vex_manifest = _validate_openvex(vex_payload)
+    vex_manifest = _optional_openvex(vex)
     declarations = vex_manifest["declarations"]
     assert isinstance(declarations, list)
     security_evidence_payload = _read_bounded(
@@ -1706,10 +1745,16 @@ def attest(
     ):
         raise BundleError("security evidence does not match versions.json")
     artifact_entries = _artifact_entry_documents(artifact)
+    if vex_manifest["document_sha256"] is None and OPENVEX_PATH in artifact_entries:
+        raise BundleError(
+            f"standalone signer rootfs carries {OPENVEX_PATH} the release does not declare"
+        )
     for path, expected_digest in (
         (OPENVEX_PATH, vex_manifest["document_sha256"]),
         (SECURITY_EVIDENCE_PATH, security_manifest["document_sha256"]),
     ):
+        if expected_digest is None:
+            continue
         entry = artifact_entries.get(path)
         if (
             not isinstance(entry, dict)
@@ -1802,7 +1847,7 @@ def _materials(
     manifest: dict[str, object],
     path: Path,
     *,
-    vex: Path,
+    vex: Path | None,
     security_evidence: Path,
 ) -> list[dict[str, object]]:
     signer = manifest.get("signer")
@@ -1821,10 +1866,16 @@ def _materials(
             "digest": {"sha256": sha256_file(path)},
             "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#versions.json",
         },
-        {
-            "digest": {"sha256": sha256_file(vex)},
-            "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#security/openvex.json",
-        },
+        *(
+            []
+            if vex is None
+            else [
+                {
+                    "digest": {"sha256": sha256_file(vex)},
+                    "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#security/openvex.json",
+                }
+            ]
+        ),
         {
             "digest": {"sha256": sha256_file(security_evidence)},
             "uri": "git+https://gitea.misaka.ai/inator3000/runtime-images#security/evidence.json",
@@ -1909,7 +1960,8 @@ def main() -> None:
     canonical_scan_parser.add_argument("--database-sha256", required=True)
     canonical_scan_parser.add_argument("--database-built", required=True)
     canonical_scan_parser.add_argument("--database-schema", required=True)
-    canonical_scan_parser.add_argument("--vex", type=Path, required=True)
+    # Omit --vex for a runtime that carries no backports and so no OpenVEX.
+    canonical_scan_parser.add_argument("--vex", type=Path)
     canonical_scan_parser.add_argument("--security-evidence", type=Path, required=True)
     canonical_scan_parser.add_argument("--source-revision", required=True)
     fixture_parser = commands.add_parser("validate-fixable-fixture")
@@ -1929,10 +1981,10 @@ def main() -> None:
         "provenance",
         "checksums",
         "versions",
-        "vex",
         "security-evidence",
     ):
         attest_parser.add_argument(f"--{name}", type=Path, required=True)
+    attest_parser.add_argument("--vex", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":

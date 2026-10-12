@@ -219,6 +219,11 @@ jobs:
               "${GRYPE_DB_BUILT}" "${GRYPE_DB_SCHEMA}" \
               "${RELEASE_SHA}" "${SIGNER_VERSION}"
           rm -f -- "${SIGNER_BUNDLE_ROOT}/signer-image.tar"
+          # A runtime without backports has no OpenVEX to bind.
+          vex_arguments=()
+          if git cat-file -e "${RELEASE_SHA}:security/openvex.json" 2>/dev/null; then
+            vex_arguments=(--vex /source/security/openvex.json)
+          fi
           scripts/run_signer_bundle_tool.sh \
             "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \
             attest \
@@ -229,7 +234,7 @@ jobs:
             --provenance /bundle/inator-signer-rootfs.intoto.json \
             --checksums /bundle/SHA256SUMS \
             --versions /source/versions.json \
-            --vex /source/security/openvex.json \
+            "${vex_arguments[@]}" \
             --security-evidence /source/security/evidence.json
           scripts/run_signer_bundle_tool.sh \
             "${SIGNER_IMAGE_ID}" "${SOURCE_ROOT}" "${SIGNER_BUNDLE_ROOT}" \

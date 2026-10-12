@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -32,6 +33,7 @@ GRYPE_DB_URL = "https://grype.anchore.io/databases/v6/test.tar.zst"
 GRYPE_DB_SHA256 = "9" * 64
 GRYPE_DB_BUILT = "2026-08-28T09:21:39Z"
 GRYPE_DB_SCHEMA = "v6.1.9"
+SCANNED_AT = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
 OPENSSL_VERSION = "3.5.7-1"
 PACKAGE_VERSIONS = {
     "inator-agent-kit": "1.0.0",
@@ -69,7 +71,7 @@ def vex_document(
     }
 
 
-def security_evidence_document() -> dict[str, object]:
+def security_evidence_document(*, backports: bool = True) -> dict[str, object]:
     return {
         "schemaVersion": 1,
         "python": {
@@ -89,7 +91,9 @@ def security_evidence_document() -> dict[str, object]:
                 "originalSha256": "6" * 64,
                 "patchedSha256": PATCHED_SHA256,
             }
-        ],
+        ]
+        if backports
+        else [],
     }
 
 
@@ -139,6 +143,7 @@ def source_tar(
     certificate_payload: bytes = b"certificate",
     ldconfig_cache_payload: bytes | None = None,
     patched_payload: bytes = PATCHED_PAYLOAD,
+    openvex: bool = True,
 ) -> None:
     members = [
         (
@@ -154,19 +159,25 @@ def source_tar(
         ("usr/local/bin/python3.14", b"portable-python", 0o755),
         (PATCHED_PATH.lstrip("/"), patched_payload, 0o644),
         (
-            "usr/share/inator3000/security/openvex.json",
-            (json.dumps(vex_document(), indent=2) + "\n").encode(),
-            0o644,
-        ),
-        (
             "usr/share/inator3000/security/evidence.json",
-            (json.dumps(security_evidence_document(), indent=2) + "\n").encode(),
+            (
+                json.dumps(security_evidence_document(backports=openvex), indent=2)
+                + "\n"
+            ).encode(),
             0o644,
         ),
         ("etc/ssl/certs/ca-certificates.crt", certificate_payload, 0o644),
         ("var/log/dpkg.log", log_payload, 0o644),
         ("tmp/ignored", b"runtime-state", 0o666),
     ]
+    if openvex:
+        members.append(
+            (
+                "usr/share/inator3000/security/openvex.json",
+                (json.dumps(vex_document(), indent=2) + "\n").encode(),
+                0o644,
+            )
+        )
     if ldconfig_cache_payload is not None:
         members.append(
             (
@@ -212,6 +223,14 @@ class SignerBundleTests(unittest.TestCase):
         )
         return vex, evidence
 
+    def evidence_without_backports(self, root: Path) -> Path:
+        evidence = root / "security-evidence.json"
+        evidence.write_text(
+            json.dumps(security_evidence_document(backports=False), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return evidence
+
     def scan(
         self,
         root: Path,
@@ -219,13 +238,15 @@ class SignerBundleTests(unittest.TestCase):
         matches: list[dict[str, object]],
         *,
         ignored_matches: list[dict[str, object]] | None = None,
+        openvex: bool = True,
+        now: datetime = SCANNED_AT,
     ) -> Path:
         raw = root / "raw-grype.json"
         raw.write_text(
             json.dumps(
                 {
                     "ignoredMatches": (
-                        [ignored_match()]
+                        ([ignored_match()] if openvex else [])
                         if ignored_matches is None
                         else ignored_matches
                     ),
@@ -235,7 +256,10 @@ class SignerBundleTests(unittest.TestCase):
             encoding="utf-8",
         )
         scan = root / "signer-bundle.grype.json"
-        vex, evidence = self.vex_evidence(root)
+        if openvex:
+            vex, evidence = self.vex_evidence(root)
+        else:
+            vex, evidence = None, self.evidence_without_backports(root)
         canonicalize_scan(
             raw=raw,
             output=scan,
@@ -248,6 +272,7 @@ class SignerBundleTests(unittest.TestCase):
             vex=vex,
             security_evidence=evidence,
             source_revision=REVISION,
+            now=now,
         )
         return scan
 
@@ -605,6 +630,128 @@ class SignerBundleTests(unittest.TestCase):
             )
             self.assertEqual(len(checksums.read_text().splitlines()), 5)
 
+    def attest_without_openvex(self, root: Path, source: Path, suffix: str) -> Path:
+        artifact, _ = self.build(root, source, suffix)
+        sbom = self.syft_sbom(root, suffix)
+        scan = self.scan(root, sbom, [], openvex=False)
+        metadata = root / f"{suffix}.release.json"
+        attest(
+            artifact=artifact,
+            sbom=sbom,
+            scan=scan,
+            metadata=metadata,
+            provenance=root / f"{suffix}.intoto.json",
+            checksums=root / f"{suffix}.SHA256SUMS",
+            versions=self.versions(root),
+            vex=None,
+            security_evidence=root / "security-evidence.json",
+        )
+        return metadata
+
+    def test_runtime_without_backports_releases_without_openvex(self) -> None:
+        # K5-P1-2: Python 3.14.8 carries no backports and no OpenVEX, and the
+        # signer must still be releasable on it.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source, openvex=False)
+            metadata = self.attest_without_openvex(root, source, "no-vex")
+            document = json.loads(metadata.read_bytes())
+            statement = json.loads((root / "no-vex.intoto.json").read_bytes())
+            scan = json.loads((root / "signer-bundle.grype.json").read_bytes())
+            self.assertIsNone(document["openvex_sha256"])
+            self.assertEqual(
+                document["security_evidence_sha256"],
+                hashlib.sha256(
+                    (root / "security-evidence.json").read_bytes()
+                ).hexdigest(),
+            )
+            self.assertEqual(
+                scan["vex"],
+                {
+                    "declarations": [],
+                    "document_id": None,
+                    "document_sha256": None,
+                    "security_evidence_sha256": document["security_evidence_sha256"],
+                    "source_revision": REVISION,
+                    "suppressions": [],
+                },
+            )
+            uris = {
+                material["uri"]
+                for material in statement["predicate"]["buildDefinition"][
+                    "resolvedDependencies"
+                ]
+            }
+            self.assertNotIn(
+                "git+https://gitea.misaka.ai/inator3000/runtime-images#security/openvex.json",
+                uris,
+            )
+
+    def test_rootfs_openvex_must_match_the_release_declaration(self) -> None:
+        # A rootfs that still ships an OpenVEX the release does not declare
+        # would carry suppressions nobody verified.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source, openvex=True)
+            artifact, _ = self.build(root, source, "stale-vex")
+            sbom = self.syft_sbom(root, "stale-vex")
+            scan = self.scan(root, sbom, [], openvex=False)
+            with self.assertRaisesRegex(BundleError, "does not declare"):
+                attest(
+                    artifact=artifact,
+                    sbom=sbom,
+                    scan=scan,
+                    metadata=root / "metadata.json",
+                    provenance=root / "provenance.json",
+                    checksums=root / "SHA256SUMS",
+                    versions=self.versions(root),
+                    vex=None,
+                    security_evidence=root / "security-evidence.json",
+                )
+
+    def test_scan_without_openvex_suppresses_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tar"
+            source_tar(source, openvex=False)
+            _, sbom = self.build(root, source, "no-vex-ignored")
+            with self.assertRaisesRegex(BundleError, "undeclared"):
+                self.scan(
+                    root, sbom, [], ignored_matches=[ignored_match()], openvex=False
+                )
+
+    def test_backports_without_openvex_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "security-evidence.json"
+            evidence.write_text(json.dumps(security_evidence_document()))
+            with self.assertRaisesRegex(BundleError, "backports differ"):
+                signer_bundle._validate_security_evidence(
+                    evidence.read_bytes(), declarations=[]
+                )
+
+    def test_scan_refuses_a_stale_grype_database(self) -> None:
+        # K5-P2-1: a pinned database older than a week is blind to every
+        # advisory published since; the release gate must not pass on it.
+        built = datetime.fromisoformat(GRYPE_DB_BUILT)
+        for label, now, accepted in (
+            ("fresh", built + timedelta(days=6, hours=23), True),
+            ("stale", built + timedelta(days=7, minutes=1), False),
+            ("future", built - timedelta(hours=1), False),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "source.tar"
+                source_tar(source)
+                _, sbom = self.build(root, source, label)
+                if accepted:
+                    self.scan(root, sbom, [], now=now)
+                else:
+                    with self.assertRaisesRegex(BundleError, "Grype database"):
+                        self.scan(root, sbom, [], now=now)
+
     def test_syft_sbom_is_canonical_and_bound_to_the_exact_tool(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -741,6 +888,7 @@ class SignerBundleTests(unittest.TestCase):
                     vex=vex,
                     security_evidence=evidence,
                     source_revision=REVISION,
+                    now=SCANNED_AT,
                 )
             with (
                 mock.patch.object(
@@ -760,6 +908,7 @@ class SignerBundleTests(unittest.TestCase):
                     vex=vex,
                     security_evidence=evidence,
                     source_revision=REVISION,
+                    now=SCANNED_AT,
                 )
 
     def test_fixable_high_fixture_requires_a_real_detected_match(self) -> None:
