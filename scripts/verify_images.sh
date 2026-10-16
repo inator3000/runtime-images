@@ -72,3 +72,6 @@ docker run --rm --entrypoint sh "${runtime_image}" -ec '
 
 docker run --rm --entrypoint sh "${builder_image}" -ec \
   "test \"\$(python --version)\" = \"Python ${PYTHON_VERSION}\"; python -c \"import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'\"; uv --version"
+
+docker run --rm -i --read-only --tmpfs /tmp --entrypoint python \
+  "${runtime_image}" -I -S - < scripts/verify_stdlib_bytecode.py

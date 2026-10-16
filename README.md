@@ -3,7 +3,9 @@
 Shared, digest-pinned Python and Node images for the inator3000 fleet:
 
 - `python-runtime`: upstream CPython, CA roots, standard environment and UID/GID
-  `10001`, without `pip`, `uv`, compilers or build tooling.
+  `10001`, without `pip`, `uv`, compilers or build tooling. The standard
+  library ships precompiled, so a read-only container (and its `python -I`
+  healthcheck) never recompiles it; `verify_stdlib_bytecode.py` checks that.
 - `python-builder`: the same CPython ABI plus an exact `uv` version.
 - `node-builder`: Node 22.23.2 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
@@ -28,7 +30,7 @@ targets do the same for their Debian 12 base with `node.debianSecurity`
 (`perl-base`, `libpcre2-8-0`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.14.8-uv0.12.23-r6`) and of the security evidence, so a uv
+the builder tag (`3.14.8-uv0.12.23-r7`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 

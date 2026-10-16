@@ -189,3 +189,6 @@ docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
   ! command -v pip
   ! command -v uv
 ' sh "${PYTHON_VERSION}"
+
+docker run --rm -i --read-only --tmpfs /tmp --entrypoint python \
+  "${python_node_runtime_image}" -I -S - < scripts/verify_stdlib_bytecode.py
