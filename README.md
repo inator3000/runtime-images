@@ -4,8 +4,8 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 
 - `python-runtime`: upstream CPython, CA roots, standard environment and UID/GID
   `10001`, without `pip`, `uv`, compilers or build tooling. The standard
-  library ships precompiled, so a read-only container (and its `python -I`
-  healthcheck) never recompiles it; `verify_stdlib_bytecode.py` checks that.
+  library ships precompiled, so a read-only container (and the app
+  healthcheck in it) never recompiles it; `verify_stdlib_bytecode.py` checks that.
 - `python-builder`: the same CPython ABI plus an exact `uv` version.
 - `node-builder`: Node 22.23.2 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.

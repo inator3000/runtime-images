@@ -66,13 +66,12 @@ LABEL org.opencontainers.image.title="inator3000 Python runtime" \
       ai.misaka.inator.runtime.kind="python-runtime" \
       ai.misaka.inator.security.evidence.sha256="${SECURITY_EVIDENCE_SHA256}"
 
-# The standard library ships compiled, as unchecked-hash .pyc (#18). Consumers
-# run read-only, and the healthcheck's `python -I` ignores
-# PYTHONDONTWRITEBYTECODE, so without it every process, including that
-# healthcheck every 10 s, compiles each stdlib module it imports again. The
-# sources never change in this image, so no mtime check is needed. A fixed
-# PYTHONHASHSEED keeps the marshalled sets, and so the layer, reproducible.
-# The tk modules are skipped: the slim base has no Tk, so they never import.
+# The standard library ships compiled, as unchecked-hash .pyc (#18). This
+# image sets PYTHONDONTWRITEBYTECODE=1 and consumers run it read-only, so
+# without shipped bytecode every process, including the app healthcheck every
+# 10 s, compiles each stdlib module it imports again. The sources never change
+# in this image, so no mtime check is needed. The tk modules are skipped: the
+# slim base has no Tk, so they never import.
 RUN set -eu; \
     rm -rf /usr/local/lib/python3.14/site-packages/pip; \
     rm -rf /usr/local/lib/python3.14/site-packages/pip-*.dist-info; \
@@ -83,7 +82,7 @@ RUN set -eu; \
       echo "pip must not be present in the runtime image" >&2; \
       exit 1; \
     fi; \
-    PYTHONHASHSEED=0 python -m compileall -q -j 0 \
+    python -m compileall -q -j 0 \
       --invalidation-mode unchecked-hash \
       -x '/(idlelib|tkinter|turtledemo)/' \
       /usr/local/lib/python3.14; \

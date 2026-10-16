@@ -1,9 +1,9 @@
 """Fail unless the standard library ships compiled and loads read-only.
 
-Run inside a runtime image the way the fleet healthcheck runs Python
-(``python -I -S``) on a read-only root with a writable ``/tmp``. ``-I``
-ignores ``PYTHONDONTWRITEBYTECODE`` and nothing can write a cache, so a
-module without shipped bytecode is compiled again in every process.
+Run inside a runtime image as ``python -I -S -`` on a read-only root with a
+writable ``/tmp``. The image sets ``PYTHONDONTWRITEBYTECODE`` and consumers run
+it read-only, so a stdlib module without shipped bytecode is compiled again in
+every process. ``-I`` keeps the caller's environment out of the result.
 """
 
 import importlib._bootstrap_external as external
