@@ -12,8 +12,13 @@ on:
 permissions:
   contents: read
 
+# Keyed by commit, not by ref: a release pushes a `python-*` and a `node-*` tag on
+# the same commit, and both runs' `images` jobs build, scan and finally remove the
+# same local `<image>:sha-<commit>` tags. Two runs of one commit must not overlap,
+# whatever the build runner's capacity: the first to finish would remove the tags
+# the other is still scanning (NERV/gitea-tools #14, Rei r1).
 concurrency:
-  group: runtime-images-${{ gitea.ref }}
+  group: runtime-images-${{ gitea.sha }}
   cancel-in-progress: false
 
 jobs:
