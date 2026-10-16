@@ -12,13 +12,16 @@ on:
 permissions:
   contents: read
 
-# Keyed by commit, not by ref: a release pushes a `python-*` and a `node-*` tag on
-# the same commit, and both runs' `images` jobs build, scan and finally remove the
-# same local `<image>:sha-<commit>` tags. Two runs of one commit must not overlap,
-# whatever the build runner's capacity: the first to finish would remove the tags
-# the other is still scanning (NERV/gitea-tools #14, Rei r1).
+# Tag pushes are keyed by commit: a release pushes a `python-*` and a `node-*` tag
+# on the same commit, and both runs' `images` and `publish` jobs build, scan and
+# finally remove the same local `<image>:sha-<commit>` tags. Two runs of one
+# commit must not overlap, whatever the build runner's capacity: the first to
+# finish would remove the tags the other is still scanning (NERV/gitea-tools #14,
+# Rei r1). Pull requests stay keyed by ref, so a new head waits for the running
+# one and replaces a queued one. A group holds at most one queued run: a third run
+# of the same commit cancels the queued one.
 concurrency:
-  group: runtime-images-${{ gitea.sha }}
+  group: runtime-images-${{ gitea.event_name == 'pull_request' && gitea.ref || gitea.sha }}
   cancel-in-progress: false
 
 jobs:
