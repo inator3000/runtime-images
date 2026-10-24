@@ -222,7 +222,7 @@ blocking fixable High/Critical policy as the Python targets.
 
 The upstream image's npm 10.9.9 is verified before the stages diverge. Only the
 builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
-`brace-expansion` 5.0.12 and `undici` 6.28.1 are downloaded from exact registry
+`brace-expansion` 5.0.12 and `undici` 6.29.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.
 The manifest and embedded security evidence bind all artifact hashes, while the
 build and post-build verifier reject any stale copy of those packages anywhere

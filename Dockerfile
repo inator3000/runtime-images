@@ -265,8 +265,8 @@ ARG NPM_OVERRIDE_IP_ADDRESS_VERSION=10.3.1
 ARG NPM_OVERRIDE_IP_ADDRESS_SHA256=ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5
 ARG NPM_OVERRIDE_BRACE_EXPANSION_VERSION=5.0.12
 ARG NPM_OVERRIDE_BRACE_EXPANSION_SHA256=ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4
-ARG NPM_OVERRIDE_UNDICI_VERSION=6.28.1
-ARG NPM_OVERRIDE_UNDICI_SHA256=e18191aac9c0ff43dac7fe9b10b7041a22d07addb7b66a6e8ac14a52a5b69b74
+ARG NPM_OVERRIDE_UNDICI_VERSION=6.29.1
+ARG NPM_OVERRIDE_UNDICI_SHA256=29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f
 ARG NPM_BUNDLED_SIGSTORE_VERSION=5.0.0
 ARG NPM_BUNDLED_PICOMATCH_VERSION=4.0.5
 
@@ -302,9 +302,9 @@ ADD --checksum=sha256:ad1790063beea11a312c801df30d58e147de762f4f77787552376eb742
 ADD --checksum=sha256:ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4 \
     https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz \
     /tmp/brace-expansion-5.0.12.tgz
-ADD --checksum=sha256:e18191aac9c0ff43dac7fe9b10b7041a22d07addb7b66a6e8ac14a52a5b69b74 \
-    https://registry.npmjs.org/undici/-/undici-6.28.1.tgz \
-    /tmp/undici-6.28.1.tgz
+ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f \
+    https://registry.npmjs.org/undici/-/undici-6.29.1.tgz \
+    /tmp/undici-6.29.1.tgz
 COPY --link=true scripts/verify_npm_toolchain.mjs /tmp/verify_npm_toolchain.mjs
 
 RUN set -eu; \
@@ -317,7 +317,7 @@ RUN set -eu; \
       "${NPM_OVERRIDE_IP_ADDRESS_SHA256}"; \
     test "$(sha256sum /tmp/brace-expansion-5.0.12.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}"; \
-    test "$(sha256sum /tmp/undici-6.28.1.tgz | awk '{ print $1 }')" = \
+    test "$(sha256sum /tmp/undici-6.29.1.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_UNDICI_SHA256}"; \
     npm_root=/usr/local/lib/node_modules/npm; \
     rm -rf "${npm_root}"; \
@@ -341,7 +341,7 @@ RUN set -eu; \
       --strip-components=1 --no-same-owner; \
     rm -rf "${npm_root}/node_modules/undici"; \
     mkdir -p "${npm_root}/node_modules/undici"; \
-    tar --extract --gzip --file /tmp/undici-6.28.1.tgz \
+    tar --extract --gzip --file /tmp/undici-6.29.1.tgz \
       --directory "${npm_root}/node_modules/undici" \
       --strip-components=1 --no-same-owner; \
     node /tmp/verify_npm_toolchain.mjs "${npm_root}" \
@@ -357,7 +357,7 @@ RUN set -eu; \
       /tmp/tar-7.5.21.tgz \
       /tmp/ip-address-10.3.1.tgz \
       /tmp/brace-expansion-5.0.12.tgz \
-      /tmp/undici-6.28.1.tgz \
+      /tmp/undici-6.29.1.tgz \
       /tmp/verify_npm_toolchain.mjs; \
     test "$(node --version)" = "v${NODE_VERSION}"; \
     test "$(npm --version)" = "${NPM_VERSION}"
