@@ -30,7 +30,7 @@ targets do the same for their Debian 12 base with `node.debianSecurity`
 (`perl-base`, `libpcre2-8-0`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.14.8-uv0.12.23-r7`) and of the security evidence, so a uv
+the builder tag (`3.14.8-uv0.13.4-r8`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 

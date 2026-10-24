@@ -5,9 +5,9 @@
     "upstreamImage": "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
   },
   "uv": {
-    "version": "0.12.23",
-    "artifactSha256": "565c6e2874dbeae86c02f3dea97255e878fec672659a73d4930c6b93fcab2fff",
-    "artifact": "uv-0.12.23-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    "version": "0.13.4",
+    "artifactSha256": "05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53",
+    "artifact": "uv-0.13.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
   },
   "backports": []
 }

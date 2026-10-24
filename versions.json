@@ -5,8 +5,8 @@
     "image": "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
   },
   "uv": {
-    "version": "0.12.23",
-    "sha256": "565c6e2874dbeae86c02f3dea97255e878fec672659a73d4930c6b93fcab2fff"
+    "version": "0.13.4",
+    "sha256": "05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53"
   },
   "openssl": {
     "debianVersion": "3.5.7-1~deb13u3"
@@ -19,7 +19,7 @@
     "gzip": "1.13-1+deb13u1",
     "libpcre2-8-0": "10.46-1~deb13u3"
   },
-  "revision": 7,
+  "revision": 8,
   "node": {
     "version": "22.23.4",
     "upstreamNpmVersion": "10.9.9",
