@@ -1,16 +1,16 @@
 {
   "schemaVersion": 2,
   "node": {
-    "version": "22.23.2",
-    "upstreamImage": "node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5",
-    "embeddedOpenSslVersion": "3.5.7",
+    "version": "22.23.4",
+    "upstreamImage": "node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d",
+    "embeddedOpenSslVersion": "3.5.9",
     "caBundle": {
       "sourceImage": "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170",
       "sha256": "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5"
     }
   },
   "npm": {
-    "upstreamVersion": "10.9.8",
+    "upstreamVersion": "10.9.9",
     "builderOnly": true,
     "builder": {
       "npm": {

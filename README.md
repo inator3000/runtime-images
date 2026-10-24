@@ -7,9 +7,9 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   library ships precompiled, so a read-only container (and the app
   healthcheck in it) never recompiles it; `verify_stdlib_bytecode.py` checks that.
 - `python-builder`: the same CPython ABI plus an exact `uv` version.
-- `node-builder`: Node 22.23.2 with checksum-pinned npm 12.0.2 and exact
+- `node-builder`: Node 22.23.4 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
-- `node-runtime`: Node 22.23.2, CA roots and UID/GID `10001`, with npm, npx,
+- `node-runtime`: Node 22.23.4, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
 - `python-node-runtime`: the Python runtime plus the exact Node binary. This
   is the final-image base for Steaminator, whose Python service invokes its
@@ -212,15 +212,15 @@ The Python runtime also embeds read-only remediation evidence, removes
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
 The Node targets use the fleet's existing multi-architecture upstream pin,
-`node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5`.
-The embedded Node OpenSSL version is checked as exactly `3.5.7` at build and
+`node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d`.
+The embedded Node OpenSSL version is checked as exactly `3.5.9` at build and
 runtime verification. The upstream slim image has no system CA bundle, so the
 Node targets copy the exact hashed bundle from the manifest's digest-pinned
 Python source image without installing apt OpenSSL packages. Every Node target
 is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
-The upstream image's npm 10.9.8 is verified before the stages diverge. Only the
+The upstream image's npm 10.9.9 is verified before the stages diverge. Only the
 builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
 `brace-expansion` 5.0.12 and `undici` 6.28.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.

@@ -21,16 +21,16 @@
   },
   "revision": 7,
   "node": {
-    "version": "22.23.2",
-    "upstreamNpmVersion": "10.9.8",
-    "opensslVersion": "3.5.7",
+    "version": "22.23.4",
+    "upstreamNpmVersion": "10.9.9",
+    "opensslVersion": "3.5.9",
     "caBundleSha256": "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
-    "image": "node:22.23.2-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5",
+    "image": "node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d",
     "debianSecurity": {
       "perl-base": "5.36.0-7+deb12u4",
       "libpcre2-8-0": "10.42-1+deb12u2"
     },
-    "revision": 6,
+    "revision": 7,
     "builder": {
       "npm": {
         "version": "12.0.2",
