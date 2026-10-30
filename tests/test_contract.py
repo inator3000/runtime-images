@@ -128,7 +128,7 @@ class RuntimeImageContractTests(unittest.TestCase):
         )
 
     def test_security_evidence_describes_the_unpatched_upstream_python(self) -> None:
-        # Python 3.14.8 already contains every fix this repository used to
+        # Python 3.14.10 already contains every fix this repository used to
         # backport, so the runtime ships upstream CPython unmodified and its
         # embedded evidence must say so: the exact upstream image and no
         # backports. A future backport adds its patch, evidence entry and

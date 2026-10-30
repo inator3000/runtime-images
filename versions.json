@@ -1,12 +1,12 @@
 {
   "schemaVersion": 4,
   "python": {
-    "version": "3.14.8",
-    "image": "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
+    "version": "3.14.10",
+    "image": "python:3.14.10-slim@sha256:3cabfd7d7aaf394e6040e79fa1eec6ca1c52b74ed9188650472695d9a9326999"
   },
   "uv": {
-    "version": "0.13.4",
-    "sha256": "05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53"
+    "version": "0.13.6",
+    "sha256": "22759b8895e1103578de6fb4cd27e94b4399d021023378d29f01333717751fba"
   },
   "openssl": {
     "debianVersion": "3.5.7-1~deb13u3"
@@ -19,18 +19,18 @@
     "gzip": "1.13-1+deb13u1",
     "libpcre2-8-0": "10.46-1~deb13u3"
   },
-  "revision": 8,
+  "revision": 9,
   "node": {
     "version": "22.23.4",
     "upstreamNpmVersion": "10.9.9",
     "opensslVersion": "3.5.9",
-    "caBundleSha256": "714d457d580922dbf1d0be8bd35ba236a842b50b0072ae791582a19adef772a5",
+    "caBundleSha256": "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7",
     "image": "node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d",
     "debianSecurity": {
       "perl-base": "5.36.0-7+deb12u4",
       "libpcre2-8-0": "10.42-1+deb12u2"
     },
-    "revision": 7,
+    "revision": 8,
     "builder": {
       "npm": {
         "version": "12.0.2",
