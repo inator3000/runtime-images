@@ -134,9 +134,11 @@ hashes for `cryptography`, `cffi`, and `pycparser`. The image build fetches no
 unlisted Python wheels, installs without dependency resolution, and runs the
 deterministic signing self-test before producing the image.
 
-The signer is built from this revision's Python base, so it carries the same
-OpenSSL, Debian security upgrades and CPython as the current `python-*` release.
-`signer-3.14.8-r14` (version `3.14.8-agent-kit0.9.0-r14`) is the first signer on
+The signer is built from this revision's Python base, so it carries the
+OpenSSL, Debian security upgrades and CPython of the `python-*` release current
+when its own `signer-*` tag was cut, and no later one: a Python release does not
+rebuild it. `signer-3.14.10-r15` (version `3.14.10-agent-kit0.9.0-r15`) moves it
+to 3.14.10 for CVE-2026-115557. `signer-3.14.8-r14` was the first signer on
 the backport-free 3.14.8 base (the `signer-3.14.8-r13` run stopped before
 publishing anything: Grype omits an empty `ignoredMatches`, which the scan
 did not accept yet); the earlier `signer-3.14.6-r12` was cut on
@@ -154,7 +156,7 @@ same ci-kit revision. They stay at `96844c0` for now: from ci-kit `d05a4ff` on,
 `image_scan.sh` runs its Python through uv, and the release runner role is
 provisioned without uv, so a newer pin would pass pull requests (on the build
 runner) and fail the `python-*`/`node-*` publish scan. Move them only after the
-release role has uv and Python 3.14.8.
+release role has uv and the Python of ci-kit's `config/python-version`.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the
