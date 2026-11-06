@@ -32,8 +32,9 @@ DEBIAN_SECURITY_PACKAGES = (
     "libapt-pkg7.0",
 )
 # The Node images stay on the upstream Debian 12 slim base and get the same
-# treatment for the packages Grype flags there.
-NODE_DEBIAN_SECURITY_PACKAGES = ("perl-base", "libpcre2-8-0")
+# treatment for the packages Grype flags there; apt and libapt-pkg6.0 (the
+# bookworm library) ship from one source package and move together.
+NODE_DEBIAN_SECURITY_PACKAGES = ("perl-base", "libpcre2-8-0", "apt", "libapt-pkg6.0")
 
 
 def _security_upgrades(

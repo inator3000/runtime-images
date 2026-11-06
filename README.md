@@ -28,7 +28,7 @@ the upstream slim image, verifies every installed version, and records the
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
 label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
 targets do the same for their Debian 12 base with `node.debianSecurity`
-(`perl-base`, `libpcre2-8-0`). A new fixable High/Critical finding in one of
+(`perl-base`, `libpcre2-8-0`, `apt`/`libapt-pkg6.0`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
 the builder tag (`3.14.10-uv0.13.6-r10`) and of the security evidence, so a uv
