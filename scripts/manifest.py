@@ -20,7 +20,7 @@ HTTPS_URL = re.compile(r"^https://[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$")
 NPM_REGISTRY = "https://registry.npmjs.org"
 # Debian packages of the Python base whose exact security builds are installed
 # on top of the upstream image; libc6 and libc-bin ship from one source
-# package and must move together.
+# package and must move together, as do apt and libapt-pkg7.0.
 DEBIAN_SECURITY_PACKAGES = (
     "perl-base",
     "libc6",
@@ -28,6 +28,8 @@ DEBIAN_SECURITY_PACKAGES = (
     "libsqlite3-0",
     "gzip",
     "libpcre2-8-0",
+    "apt",
+    "libapt-pkg7.0",
 )
 # The Node images stay on the upstream Debian 12 slim base and get the same
 # treatment for the packages Grype flags there.
