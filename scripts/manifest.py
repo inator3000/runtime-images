@@ -30,6 +30,7 @@ DEBIAN_SECURITY_PACKAGES = (
     "libpcre2-8-0",
     "apt",
     "libapt-pkg7.0",
+    "zlib1g",
 )
 # The Node images stay on the upstream Debian 12 slim base and get the same
 # treatment for the packages Grype flags there; apt and libapt-pkg6.0 (the
