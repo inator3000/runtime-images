@@ -610,6 +610,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # ciKit.uv must be the uv the pinned kit itself runs on, so a kit
+          # repin that moves past it fails here by name, not in `uv python install`.
+          IFS= read -r kit_uv < "${CI_KIT_PUBLISH_ROOT}/config/uv-version"
+          test "${kit_uv}" = "${CI_KIT_UV_VERSION}" || {
+            echo "versions.json ciKit.uv.version ${CI_KIT_UV_VERSION} is not ci-kit's config/uv-version ${kit_uv}" >&2
+            exit 1
+          }
           uv_root="${RUNTIME_RELEASE_ROOT}/ci-kit-uv"
           mkdir -m 700 "${uv_root}" "${uv_root}/bin" "${uv_root}/python" "${uv_root}/cache"
           archive="${uv_root}/uv.tar.gz"

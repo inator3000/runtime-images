@@ -91,6 +91,34 @@ class RuntimeImageContractTests(unittest.TestCase):
         pins = set(re.findall(r"/inator3000/ci-kit/actions/[a-z-]+@([0-9a-f]+)", workflow))
         self.assertEqual(pins, {revision})
 
+    def test_a_malformed_ci_kit_uv_pin_is_refused(self) -> None:
+        # The release runner downloads ciKit.uv and checks it by this digest;
+        # anything short of an exact version and full digest must not load.
+        import tempfile
+        from unittest import mock
+
+        import scripts.manifest as manifest
+
+        document = json.loads((ROOT / "versions.json").read_text())
+        for broken in (
+            None,
+            {"version": "0.13.6"},
+            {"version": "0.13", "sha256": "f" * 64},
+            {"version": "0.13.6", "sha256": "F" * 64},
+            {"version": "0.13.6", "sha256": "f" * 64, "url": "https://x"},
+        ):
+            with self.subTest(uv=broken), tempfile.TemporaryDirectory() as raw:
+                changed = json.loads(json.dumps(document))
+                if broken is None:
+                    del changed["ciKit"]["uv"]
+                else:
+                    changed["ciKit"]["uv"] = broken
+                path = Path(raw) / "versions.json"
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                with mock.patch.object(manifest, "MANIFEST", path):
+                    with self.assertRaisesRegex(SystemExit, "ciKit.uv"):
+                        manifest.load()
+
     def test_node_evidence_matches_the_manifest(self) -> None:
         evidence = json.loads((ROOT / "security/node-evidence.json").read_text())
         manifest = json.loads((ROOT / "versions.json").read_text())
