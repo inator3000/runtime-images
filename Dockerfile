@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-ARG PYTHON_IMAGE=python:3.14.10-slim@sha256:3cabfd7d7aaf394e6040e79fa1eec6ca1c52b74ed9188650472695d9a9326999
-ARG NODE_IMAGE=node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+ARG PYTHON_IMAGE=python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+ARG NODE_IMAGE=node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc
 
 FROM ${PYTHON_IMAGE} AS python-base
 
@@ -11,7 +11,7 @@ ARG IMAGE_REVISION
 ARG OPENSSL_DEBIAN_VERSION=3.5.7-1~deb13u3
 # Exact Debian security builds installed over the upstream slim image, as
 # "package=version" pairs; the manifest is the source of truth.
-ARG DEBIAN_SECURITY_UPGRADES=perl-base=5.40.1-6+deb13u1,libc6=2.41-12+deb13u4,libc-bin=2.41-12+deb13u4,libsqlite3-0=3.46.1-7+deb13u2,gzip=1.13-1+deb13u1,libpcre2-8-0=10.46-1~deb13u3,apt=3.0.4,libapt-pkg7.0=3.0.4,zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1
+ARG DEBIAN_SECURITY_UPGRADES=zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -19,8 +19,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
-      ai.misaka.inator.python.version="3.14.10" \
-      ai.misaka.inator.python.upstream="python:3.14.10-slim@sha256:3cabfd7d7aaf394e6040e79fa1eec6ca1c52b74ed9188650472695d9a9326999" \
+      ai.misaka.inator.python.version="3.15.2" \
+      ai.misaka.inator.python.upstream="python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928" \
       ai.misaka.inator.openssl.debian-version="${OPENSSL_DEBIAN_VERSION}" \
       ai.misaka.inator.debian.security-upgrades="${DEBIAN_SECURITY_UPGRADES}"
 
@@ -56,7 +56,7 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG RUNTIME_VERSION=3.14.10-r11
+ARG RUNTIME_VERSION=3.15.2-r12
 ARG SECURITY_EVIDENCE_SHA256
 
 LABEL org.opencontainers.image.title="inator3000 Python runtime" \
@@ -73,11 +73,13 @@ LABEL org.opencontainers.image.title="inator3000 Python runtime" \
 # in this image, so no mtime check is needed. The tk modules are skipped: the
 # slim base has no Tk, so they never import.
 RUN set -eu; \
-    rm -rf /usr/local/lib/python3.14/site-packages/pip; \
-    rm -rf /usr/local/lib/python3.14/site-packages/pip-*.dist-info; \
-    rm -rf /usr/local/lib/python3.14/ensurepip; \
-    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14; \
-    find /usr/local/lib/python3.14 -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
+    stdlib="$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"; \
+    purelib="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    test -d "${stdlib}/encodings"; \
+    test -d "${purelib}"; \
+    rm -rf "${purelib}/pip" "${purelib}"/pip-*.dist-info "${stdlib}/ensurepip"; \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.*; \
+    find "${stdlib}" -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
     if python -m pip --version >/dev/null 2>&1; then \
       echo "pip must not be present in the runtime image" >&2; \
       exit 1; \
@@ -85,7 +87,7 @@ RUN set -eu; \
     python -m compileall -q -j 0 \
       --invalidation-mode unchecked-hash \
       -x '/(idlelib|tkinter|turtledemo)/' \
-      /usr/local/lib/python3.14; \
+      "${stdlib}"; \
     addgroup --system --gid 10001 app; \
     adduser --system --uid 10001 --ingroup app --no-create-home app
 
@@ -97,10 +99,14 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG BUILDER_VERSION=3.14.10-uv0.13.6-r11
-ARG UV_VERSION=0.13.6
+ARG BUILDER_VERSION=3.15.2-uv0.13.7-r12
+ARG UV_VERSION=0.13.7
 ARG UV_SHA256
 ARG SECURITY_EVIDENCE_SHA256
+# The C toolchain for dependencies that publish no wheel for this CPython, as
+# "package=version" pairs; the manifest is the source of truth. The runtime
+# images never get it.
+ARG BUILDER_DEBIAN_PACKAGES=gcc=4:14.2.0-1,libc6-dev=2.41-12+deb13u4
 
 LABEL org.opencontainers.image.title="inator3000 Python builder" \
       org.opencontainers.image.description="Pinned Python and uv builder for inator3000 applications" \
@@ -109,9 +115,24 @@ LABEL org.opencontainers.image.title="inator3000 Python builder" \
       ai.misaka.inator.runtime.kind="python-builder" \
       ai.misaka.inator.uv.version="${UV_VERSION}" \
       ai.misaka.inator.uv.sha256="${UV_SHA256}" \
+      ai.misaka.inator.builder.debian-packages="${BUILDER_DEBIAN_PACKAGES}" \
       ai.misaka.inator.security.evidence.sha256="${SECURITY_EVIDENCE_SHA256}"
 
 RUN set -eu; \
+    test -n "${BUILDER_DEBIAN_PACKAGES}"; \
+    builder_packages="$(printf '%s' "${BUILDER_DEBIAN_PACKAGES}" | tr ',' ' ')"; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      --no-install-recommends \
+      ${builder_packages}; \
+    for spec in ${builder_packages}; do \
+      test "$(dpkg-query -W -f='${Version}' "${spec%%=*}")" = "${spec#*=}"; \
+    done; \
+    rm -rf /var/lib/apt/lists/*; \
+    printf '#include <Python.h>\nint main(void) { return Py_IsInitialized(); }\n' \
+      > /tmp/python-header-probe.c; \
+    gcc -fsyntax-only $(python3-config --includes) /tmp/python-header-probe.c; \
+    rm -f /tmp/python-header-probe.c; \
     test -n "${UV_SHA256}"; \
     printf 'uv==%s --hash=sha256:%s\n' "${UV_VERSION}" "${UV_SHA256}" \
       > /tmp/uv-requirements.txt; \
@@ -182,13 +203,15 @@ RUN set -eu; \
     python -c "import importlib.metadata as m; assert m.version('inator-agent-kit') == '${SIGNER_AGENT_KIT_VERSION}'; assert m.version('cryptography') == '${SIGNER_CRYPTOGRAPHY_VERSION}'; assert m.version('cffi') == '${SIGNER_CFFI_VERSION}'; assert m.version('pycparser') == '${SIGNER_PYCPARSER_VERSION}'"; \
     inator-signer self-test; \
     rm -rf /tmp/signer-wheelhouse; \
-    rm -rf /usr/local/lib/python3.14/site-packages/pip; \
-    rm -rf /usr/local/lib/python3.14/site-packages/pip-*.dist-info; \
-    rm -rf /usr/local/lib/python3.14/ensurepip; \
-    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14; \
+    stdlib="$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"; \
+    purelib="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    test -d "${stdlib}/encodings"; \
+    test -d "${purelib}"; \
+    rm -rf "${purelib}/pip" "${purelib}"/pip-*.dist-info "${stdlib}/ensurepip"; \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.*; \
     rm -f /usr/bin/openssl; \
     chmod 0444 /usr/share/inator3000/signer-runtime/versions.json; \
-    find /usr/local/lib/python3.14 -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
+    find "${stdlib}" -type d -name __pycache__ -prune -exec rm -rf '{}' +; \
     addgroup --system --gid 10002 signer; \
     adduser --system --uid 10002 --ingroup signer --no-create-home signer; \
     rm -f /var/cache/ldconfig/aux-cache; \
@@ -202,18 +225,18 @@ CMD ["self-test"]
 FROM ${NODE_IMAGE} AS node-base
 
 ARG IMAGE_REVISION
-ARG NODE_VERSION=22.23.4
-ARG NODE_UPSTREAM_NPM_VERSION=10.9.9
+ARG NODE_VERSION=26.13.1
+ARG NODE_UPSTREAM_NPM_VERSION=11.20.0
 ARG NODE_OPENSSL_VERSION=3.5.9
 ARG NODE_CA_BUNDLE_SHA256
 ARG NODE_SECURITY_EVIDENCE_SHA256
-# Exact Debian 12 security builds installed over the upstream Node slim image.
-ARG NODE_DEBIAN_SECURITY_UPGRADES=perl-base=5.36.0-7+deb12u4,libpcre2-8-0=10.42-1+deb12u2,apt=2.6.2,libapt-pkg6.0=2.6.2
+# Exact Debian 13 security builds installed over the upstream Node slim image.
+ARG NODE_DEBIAN_SECURITY_UPGRADES=zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1
 
 LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       ai.misaka.inator.node.version="${NODE_VERSION}" \
-      ai.misaka.inator.node.upstream="node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d" \
+      ai.misaka.inator.node.upstream="node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc" \
       ai.misaka.inator.node.upstream-npm.version="${NODE_UPSTREAM_NPM_VERSION}" \
       ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
       ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
@@ -254,9 +277,9 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG NODE_BUILDER_VERSION=22.23.4-npm12.0.2-r9
-ARG NODE_VERSION=22.23.4
-ARG NODE_UPSTREAM_NPM_VERSION=10.9.9
+ARG NODE_BUILDER_VERSION=26.13.1-npm12.0.2-r10
+ARG NODE_VERSION=26.13.1
+ARG NODE_UPSTREAM_NPM_VERSION=11.20.0
 ARG NPM_VERSION=12.0.2
 ARG NPM_SHA256=5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1
 ARG NPM_OVERRIDE_TAR_VERSION=7.5.21
@@ -368,8 +391,8 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG NODE_RUNTIME_VERSION=22.23.4-r9
-ARG NODE_VERSION=22.23.4
+ARG NODE_RUNTIME_VERSION=26.13.1-r10
+ARG NODE_VERSION=26.13.1
 
 ENV NODE_ENV=production
 
@@ -413,12 +436,15 @@ ARG IMAGE_REVISION
 ARG RELEASE_RUNNER_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_SHA256
 ARG RELEASE_AUTHORITY_EVIDENCE_URI
-ARG PYTHON_NODE_RUNTIME_VERSION=python3.14.10-r11-node22.23.4-r9
-ARG NODE_VERSION=22.23.4
-ARG NODE_UPSTREAM_NPM_VERSION=10.9.9
+ARG PYTHON_NODE_RUNTIME_VERSION=python3.15.2-r12-node26.13.1-r10
+ARG NODE_VERSION=26.13.1
+ARG NODE_UPSTREAM_NPM_VERSION=11.20.0
 ARG NODE_OPENSSL_VERSION=3.5.9
 ARG NODE_CA_BUNDLE_SHA256
 ARG NODE_SECURITY_EVIDENCE_SHA256
+# Shared libraries the Node binary links that the Python base does not ship
+# (Node 26 needs libatomic.so.1), as "package=version" pairs from the manifest.
+ARG PYTHON_NODE_DEBIAN_PACKAGES=libatomic1=14.2.0-19
 
 ENV NODE_ENV=production
 
@@ -438,9 +464,20 @@ LABEL org.opencontainers.image.title="inator3000 Python + Node runtime" \
       ai.misaka.inator.node.upstream-npm.version="${NODE_UPSTREAM_NPM_VERSION}" \
       ai.misaka.inator.node.openssl.version="${NODE_OPENSSL_VERSION}" \
       ai.misaka.inator.node.ca-bundle.sha256="${NODE_CA_BUNDLE_SHA256}" \
-      ai.misaka.inator.security.node-evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}"
+      ai.misaka.inator.security.node-evidence.sha256="${NODE_SECURITY_EVIDENCE_SHA256}" \
+      ai.misaka.inator.node.debian-packages="${PYTHON_NODE_DEBIAN_PACKAGES}"
 
 RUN set -eu; \
+    test -n "${PYTHON_NODE_DEBIAN_PACKAGES}"; \
+    node_packages="$(printf '%s' "${PYTHON_NODE_DEBIAN_PACKAGES}" | tr ',' ' ')"; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      --no-install-recommends \
+      ${node_packages}; \
+    for spec in ${node_packages}; do \
+      test "$(dpkg-query -W -f='${Version}' "${spec%%=*}")" = "${spec#*=}"; \
+    done; \
+    rm -rf /var/lib/apt/lists/*; \
     test "$(node --version)" = "v${NODE_VERSION}"; \
     test "$(node -p 'process.versions.openssl')" = "${NODE_OPENSSL_VERSION}"; \
     test "$(sha256sum /etc/ssl/certs/ca-certificates.crt | awk '{ print $1 }')" = \

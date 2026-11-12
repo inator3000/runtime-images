@@ -135,6 +135,7 @@ jobs:
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
+            --build-arg "BUILDER_DEBIAN_PACKAGES=${BUILDER_DEBIAN_PACKAGES}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
             --build-arg "UV_SHA256=${UV_SHA256}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
@@ -201,6 +202,7 @@ jobs:
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             "${common_node_build_args[@]}" \
             --build-arg "PYTHON_NODE_RUNTIME_VERSION=${PYTHON_NODE_RUNTIME_VERSION}" \
+            --build-arg "PYTHON_NODE_DEBIAN_PACKAGES=${PYTHON_NODE_DEBIAN_PACKAGES}" \
             --tag "${python_node_runtime_image}" \
             .
           scripts/verify_node_images.sh \
@@ -538,6 +540,7 @@ jobs:
             --build-arg "OPENSSL_DEBIAN_VERSION=${OPENSSL_DEBIAN_VERSION}" \
             --build-arg "DEBIAN_SECURITY_UPGRADES=${DEBIAN_SECURITY_UPGRADES}" \
             --build-arg "BUILDER_VERSION=${BUILDER_VERSION}" \
+            --build-arg "BUILDER_DEBIAN_PACKAGES=${BUILDER_DEBIAN_PACKAGES}" \
             --build-arg "UV_VERSION=${UV_VERSION}" \
             --build-arg "UV_SHA256=${UV_SHA256}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
@@ -596,6 +599,7 @@ jobs:
             --build-arg "RUNTIME_VERSION=${RUNTIME_VERSION}" \
             --build-arg "SECURITY_EVIDENCE_SHA256=${SECURITY_EVIDENCE_SHA256}" \
             --build-arg "PYTHON_NODE_RUNTIME_VERSION=${PYTHON_NODE_RUNTIME_VERSION}" \
+            --build-arg "PYTHON_NODE_DEBIAN_PACKAGES=${PYTHON_NODE_DEBIAN_PACKAGES}" \
             --tag "${hybrid_image}" .
           scripts/verify_node_images.sh \
             "${node_runtime_image}" "${node_builder_image}" \

@@ -109,6 +109,8 @@ done
   ai.misaka.inator.openssl.debian-version)" = "${OPENSSL_DEBIAN_VERSION}" ]
 [ "$(label "${python_node_runtime_image}" \
   ai.misaka.inator.debian.security-upgrades)" = "${DEBIAN_SECURITY_UPGRADES}" ]
+[ "$(label "${python_node_runtime_image}" \
+  ai.misaka.inator.node.debian-packages)" = "${PYTHON_NODE_DEBIAN_PACKAGES}" ]
 docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
   version_format="$1"
   shift
@@ -119,7 +121,8 @@ docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
   "libssl3t64=${OPENSSL_DEBIAN_VERSION}" \
   "openssl=${OPENSSL_DEBIAN_VERSION}" \
   "openssl-provider-legacy=${OPENSSL_DEBIAN_VERSION}" \
-  ${DEBIAN_SECURITY_UPGRADES//,/ }
+  ${DEBIAN_SECURITY_UPGRADES//,/ } \
+  ${PYTHON_NODE_DEBIAN_PACKAGES//,/ }
 
 for image in "${node_runtime_image}" "${python_node_runtime_image}"; do
   [ "$(docker image inspect --format '{{.Config.User}}' "${image}")" = \
@@ -188,6 +191,8 @@ docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
   test "$(python --version)" = "Python $1"
   ! command -v pip
   ! command -v uv
+  ! command -v cc
+  ! command -v gcc
 ' sh "${PYTHON_VERSION}"
 
 docker run --rm -i --read-only --tmpfs /tmp --entrypoint python \

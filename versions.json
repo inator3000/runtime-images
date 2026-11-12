@@ -1,41 +1,37 @@
 {
   "schemaVersion": 4,
   "python": {
-    "version": "3.14.10",
-    "image": "python:3.14.10-slim@sha256:3cabfd7d7aaf394e6040e79fa1eec6ca1c52b74ed9188650472695d9a9326999"
+    "version": "3.15.2",
+    "image": "python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928"
   },
   "uv": {
-    "version": "0.13.6",
-    "sha256": "22759b8895e1103578de6fb4cd27e94b4399d021023378d29f01333717751fba"
+    "version": "0.13.7",
+    "sha256": "2c9bdc4a872b60a93c5f26c0791089ea11585a4f9d3b3c017d78eb8487505e25"
   },
   "openssl": {
     "debianVersion": "3.5.7-1~deb13u3"
   },
   "debianSecurity": {
-    "perl-base": "5.40.1-6+deb13u1",
-    "libc6": "2.41-12+deb13u4",
-    "libc-bin": "2.41-12+deb13u4",
-    "libsqlite3-0": "3.46.1-7+deb13u2",
-    "gzip": "1.13-1+deb13u1",
-    "libpcre2-8-0": "10.46-1~deb13u3",
-    "apt": "3.0.4",
-    "libapt-pkg7.0": "3.0.4",
     "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
   },
-  "revision": 11,
+  "builderDebianPackages": {
+    "gcc": "4:14.2.0-1",
+    "libc6-dev": "2.41-12+deb13u4"
+  },
+  "revision": 12,
   "node": {
-    "version": "22.23.4",
-    "upstreamNpmVersion": "10.9.9",
+    "version": "26.13.1",
+    "upstreamNpmVersion": "11.20.0",
     "opensslVersion": "3.5.9",
     "caBundleSha256": "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7",
-    "image": "node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d",
+    "image": "node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc",
     "debianSecurity": {
-      "perl-base": "5.36.0-7+deb12u4",
-      "libpcre2-8-0": "10.42-1+deb12u2",
-      "apt": "2.6.2",
-      "libapt-pkg6.0": "2.6.2"
+      "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
     },
-    "revision": 9,
+    "hybridDebianPackages": {
+      "libatomic1": "14.2.0-19"
+    },
+    "revision": 10,
     "builder": {
       "npm": {
         "version": "12.0.2",
@@ -84,13 +80,13 @@
     "image": "anchore/grype:v0.117.0@sha256:ddf9e9f204049f3a4a0955ef70873cabab6a31432125ad4f20a490b54950a253",
     "database": {
       "schemaVersion": "v6.1.10",
-      "built": "2026-10-30T06:23:28Z",
-      "url": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-10-30T00:25:15Z_1793341408.tar.zst",
-      "sha256": "1e1b9cf2cbfaf16b770e4d75d7beb4840dc4254ca2281682fe5ec3700a4251a8"
+      "built": "2026-11-12T06:20:58Z",
+      "url": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-11-12T00:22:10Z_1794464458.tar.zst",
+      "sha256": "c98bd6bd207590fa04c8e2fea3db1859f7f952b57400fc62e19f517f1b562f5e"
     }
   },
   "signer": {
-    "revision": 15,
+    "revision": 16,
     "agentKit": {
       "version": "0.9.0",
       "revision": "da1fbb611766d26e6f163411e9a450c3b5ef88cf",
@@ -104,8 +100,8 @@
     },
     "cffi": {
       "version": "2.1.1",
-      "artifact": "https://files.pythonhosted.org/packages/e9/02/4e7d553a7ac4b4238b38b3c1b80d486e9d4436f8d2acbf87a0997fe3f402/cffi-2.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
-      "sha256": "b0431303acaea1089ad4b3e9ce4e6518193def1118d4073ca848635ee4ea2e96"
+      "artifact": "https://files.pythonhosted.org/packages/44/16/29e6d01b388bef055ecd6ca8244b3f4d336bd09e92d5d892187b9601084e/cffi-2.1.1-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "aeae0e330c9f6acd681f647d46cefd30c29f93e3392882e792e82080c9691399"
     },
     "pycparser": {
       "version": "3.0",

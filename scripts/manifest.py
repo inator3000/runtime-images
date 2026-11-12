@@ -19,23 +19,18 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 HTTPS_URL = re.compile(r"^https://[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$")
 NPM_REGISTRY = "https://registry.npmjs.org"
 # Debian packages of the Python base whose exact security builds are installed
-# on top of the upstream image; libc6 and libc-bin ship from one source
-# package and must move together, as do apt and libapt-pkg7.0.
-DEBIAN_SECURITY_PACKAGES = (
-    "perl-base",
-    "libc6",
-    "libc-bin",
-    "libsqlite3-0",
-    "gzip",
-    "libpcre2-8-0",
-    "apt",
-    "libapt-pkg7.0",
-    "zlib1g",
-)
-# The Node images stay on the upstream Debian 12 slim base and get the same
-# treatment for the packages Grype flags there; apt and libapt-pkg6.0 (the
-# bookworm library) ship from one source package and move together.
-NODE_DEBIAN_SECURITY_PACKAGES = ("perl-base", "libpcre2-8-0", "apt", "libapt-pkg6.0")
+# on top of the upstream image: those the upstream slim image still ships at an
+# older build than Debian 13's security archive.
+DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
+# The Node images use the upstream Debian 13 slim base too and get the same
+# treatment for the packages it ships behind the security archive.
+NODE_DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
+# The C toolchain the Python builder adds, so a dependency without a wheel for
+# this CPython builds from source. Builder only: the runtimes never get it.
+BUILDER_DEBIAN_PACKAGES = ("gcc", "libc6-dev")
+# Shared libraries the Node binary needs that the Python runtime lacks; the
+# hybrid installs them because it copies only the binary.
+HYBRID_DEBIAN_PACKAGES = ("libatomic1",)
 
 
 def _security_upgrades(
@@ -141,17 +136,25 @@ def load() -> dict[str, object]:
         raise SystemExit("uv.sha256 must be a full lowercase digest")
     if not DEBIAN_VERSION.fullmatch(str(openssl.get("debianVersion", ""))):
         raise SystemExit("openssl.debianVersion must be an exact Debian version")
-    debian_security = _security_upgrades(
+    _security_upgrades(
         document.get("debianSecurity"),
         name="debianSecurity",
         packages=DEBIAN_SECURITY_PACKAGES,
     )
-    if debian_security["libc6"] != debian_security["libc-bin"]:
-        raise SystemExit("debianSecurity libc6 and libc-bin must share one version")
+    _security_upgrades(
+        document.get("builderDebianPackages"),
+        name="builderDebianPackages",
+        packages=BUILDER_DEBIAN_PACKAGES,
+    )
     _security_upgrades(
         node.get("debianSecurity"),
         name="node.debianSecurity",
         packages=NODE_DEBIAN_SECURITY_PACKAGES,
+    )
+    _security_upgrades(
+        node.get("hybridDebianPackages"),
+        name="node.hybridDebianPackages",
+        packages=HYBRID_DEBIAN_PACKAGES,
     )
     revision = document.get("revision")
     if not isinstance(revision, int) or revision < 1:
@@ -358,11 +361,25 @@ def values(document: dict[str, object]) -> dict[str, str]:
                 packages=DEBIAN_SECURITY_PACKAGES,
             )
         ),
+        "BUILDER_DEBIAN_PACKAGES": _upgrade_list(
+            _security_upgrades(
+                document["builderDebianPackages"],
+                name="builderDebianPackages",
+                packages=BUILDER_DEBIAN_PACKAGES,
+            )
+        ),
         "NODE_DEBIAN_SECURITY_UPGRADES": _upgrade_list(
             _security_upgrades(
                 node["debianSecurity"],
                 name="node.debianSecurity",
                 packages=NODE_DEBIAN_SECURITY_PACKAGES,
+            )
+        ),
+        "PYTHON_NODE_DEBIAN_PACKAGES": _upgrade_list(
+            _security_upgrades(
+                node["hybridDebianPackages"],
+                name="node.hybridDebianPackages",
+                packages=HYBRID_DEBIAN_PACKAGES,
             )
         ),
         "SECURITY_EVIDENCE_SHA256": evidence_sha256,

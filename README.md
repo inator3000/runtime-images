@@ -6,12 +6,17 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   `10001`, without `pip`, `uv`, compilers or build tooling. The standard
   library ships precompiled, so a read-only container (and the app
   healthcheck in it) never recompiles it; `verify_stdlib_bytecode.py` checks that.
-- `python-builder`: the same CPython ABI plus an exact `uv` version.
-- `node-builder`: Node 22.23.4 with checksum-pinned npm 12.0.2 and exact
+- `python-builder`: the same CPython ABI plus an exact `uv` version and a
+  pinned C toolchain (`gcc`, `libc6-dev`, from `builderDebianPackages`), so a
+  dependency that publishes no wheel for this CPython builds from source in the
+  build stage. The runtimes never get a compiler.
+- `node-builder`: Node 26.13.1 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
-- `node-runtime`: Node 22.23.4, CA roots and UID/GID `10001`, with npm, npx,
+- `node-runtime`: Node 26.13.1, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
-- `python-node-runtime`: the Python runtime plus the exact Node binary. This
+- `python-node-runtime`: the Python runtime plus the exact Node binary and the
+  shared libraries it links that the Python base lacks (`libatomic1`, from
+  `node.hybridDebianPackages`; Node 26 does not start without it). This
   is the final-image base for Steaminator, whose Python service invokes its
   Steam helper scripts as child processes.
 - `signer-runtime`: a standalone, policy-bound Ed25519 signer rootfs with exact,
@@ -22,16 +27,15 @@ Both Python targets also install and verify the exact Debian security build of
 `versions.json`. The shared stage upgrades all three packages atomically, so
 the runtime and builder retain identical OpenSSL userspace. The same stage
 installs the exact Debian security builds listed under `debianSecurity`
-(`perl-base`, `libc6`/`libc-bin`, `libsqlite3-0`, `gzip`, `libpcre2-8-0`,
-`apt`/`libapt-pkg7.0`, `zlib1g`) over
-the upstream slim image, verifies every installed version, and records the
+(on the 3.15.2 base only `zlib1g`; the base already ships every other
+Debian 13 security build) over the upstream slim image, verifies every installed version, and records the
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
 label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
-targets do the same for their Debian 12 base with `node.debianSecurity`
-(`perl-base`, `libpcre2-8-0`, `apt`/`libapt-pkg6.0`). A new fixable High/Critical finding in one of
+targets do the same for their Debian 13 base with `node.debianSecurity`
+(`zlib1g`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.14.10-uv0.13.6-r11`) and of the security evidence, so a uv
+the builder tag (`3.15.2-uv0.13.7-r12`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 
@@ -39,7 +43,7 @@ carries that evidence hash, a new Node revision cut from the same commit.
 the matching protected Git tag: `python-<python-version>-r<revision>` for Python or
 `node-<node-version>-r<revision>` for Node. The Python revision counter never
 restarts across Python versions (3.14.6 ended at r4, 3.14.8 ran r5–r8, 3.14.10
-started at r9): ci-kit names its runtime trains and archived trust policies
+ran r9–r11, 3.15.2 started at r12): ci-kit names its runtime trains and archived trust policies
 after the tag's `-rN`. Consumers must authenticate to the private registry and accept only
 `repository@sha256:<digest>`. OCI tags are discovery metadata, never release
 authority. A retry publishes and verifies its
@@ -138,8 +142,10 @@ deterministic signing self-test before producing the image.
 The signer is built from this revision's Python base, so it carries the
 OpenSSL, Debian security upgrades and CPython of the `python-*` release current
 when its own `signer-*` tag was cut, and no later one: a Python release does not
-rebuild it. `signer-3.14.10-r15` (version `3.14.10-agent-kit0.9.0-r15`) moves it
-to 3.14.10 for CVE-2026-115557. `signer-3.14.8-r14` was the first signer on
+rebuild it. `signer-3.15.2-r16` (version `3.15.2-agent-kit0.9.0-r16`) moves it
+to 3.15.2, which CVE-2026-119170 (3.14.10 only) does not affect, with the
+`cffi` 2.1.1 cp315 wheel. `signer-3.14.10-r15` moved it to 3.14.10 for
+CVE-2026-115557. `signer-3.14.8-r14` was the first signer on
 the backport-free 3.14.8 base (the `signer-3.14.8-r13` run stopped before
 publishing anything: Grype omits an empty `ignoredMatches`, which the scan
 did not accept yet); the earlier `signer-3.14.6-r12` was cut on
@@ -215,7 +221,8 @@ The Python runtime also embeds read-only remediation evidence, removes
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
 The Node targets use the fleet's existing multi-architecture upstream pin,
-`node:22.23.4-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d`.
+`node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc`,
+Debian 13 like the Python base (Node 26's default `-slim` is trixie).
 The embedded Node OpenSSL version is checked as exactly `3.5.9` at build and
 runtime verification. The upstream slim image has no system CA bundle, so the
 Node targets copy the exact hashed bundle from the manifest's digest-pinned
@@ -223,7 +230,7 @@ Python source image without installing apt OpenSSL packages. Every Node target
 is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
-The upstream image's npm 10.9.9 is verified before the stages diverge. Only the
+The upstream image's npm 11.20.0 is verified before the stages diverge. Only the
 builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
 `brace-expansion` 5.0.12 and `undici` 6.29.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.

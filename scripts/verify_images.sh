@@ -35,6 +35,7 @@ label() {
 [ "$(label "${builder_image}" ai.misaka.inator.security.evidence.sha256)" = "${SECURITY_EVIDENCE_SHA256}" ]
 [ "$(label "${runtime_image}" ai.misaka.inator.debian.security-upgrades)" = "${DEBIAN_SECURITY_UPGRADES}" ]
 [ "$(label "${builder_image}" ai.misaka.inator.debian.security-upgrades)" = "${DEBIAN_SECURITY_UPGRADES}" ]
+[ "$(label "${builder_image}" ai.misaka.inator.builder.debian-packages)" = "${BUILDER_DEBIAN_PACKAGES}" ]
 [ "$(docker image inspect --format '{{.Config.User}}' "${runtime_image}")" = "10001:10001" ]
 
 for image in "${runtime_image}" "${builder_image}"; do
@@ -54,6 +55,10 @@ for image in "${runtime_image}" "${builder_image}"; do
   ' sh '${Version}' ${DEBIAN_SECURITY_UPGRADES//,/ }
   docker run --rm "${image}" python -c \
     "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('/usr/share/inator3000/security/evidence.json').read_bytes()).hexdigest() == '${SECURITY_EVIDENCE_SHA256}'"
+  # OpenSSL runs without the FIPS provider: hashlib's FIPS enforcement path
+  # (CVE-2026-119170 on 3.14.10) is not reachable here.
+  docker run --rm "${image}" python -c \
+    "import _hashlib, hashlib; assert _hashlib.get_fips_mode() == 0; hashlib.md5(b'')"
 done
 
 docker run --rm --entrypoint sh "${runtime_image}" -ec '
@@ -72,6 +77,26 @@ docker run --rm --entrypoint sh "${runtime_image}" -ec '
 
 docker run --rm --entrypoint sh "${builder_image}" -ec \
   "test \"\$(python --version)\" = \"Python ${PYTHON_VERSION}\"; python -c \"import importlib.metadata as metadata; assert metadata.version('uv') == '${UV_VERSION}'\"; uv --version"
+
+# The builder compiles C extensions for dependencies without a wheel for this
+# CPython: its pinned toolchain must build and load one end to end.
+docker run --rm --entrypoint sh "${builder_image}" -ec '
+  version_format="$1"
+  shift
+  for spec in "$@"; do
+    test "$(dpkg-query -W -f="${version_format}" "${spec%%=*}")" = "${spec#*=}"
+  done
+  probe="$(mktemp -d)"
+  printf "%s\n" \
+    "#include <Python.h>" \
+    "static struct PyModuleDef probe = {PyModuleDef_HEAD_INIT, \"probe\", NULL, -1, NULL};" \
+    "PyMODINIT_FUNC PyInit_probe(void) { return PyModule_Create(&probe); }" \
+    > "${probe}/probe.c"
+  gcc -shared -fPIC $(python3-config --includes) "${probe}/probe.c" \
+    -o "${probe}/probe$(python3-config --extension-suffix)"
+  PYTHONPATH="${probe}" python -c "import probe"
+  rm -rf "${probe}"
+' sh '${Version}' ${BUILDER_DEBIAN_PACKAGES//,/ }
 
 docker run --rm -i --read-only --tmpfs /tmp --entrypoint python \
   "${runtime_image}" -I -S - < scripts/verify_stdlib_bytecode.py
