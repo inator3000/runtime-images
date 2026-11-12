@@ -15,7 +15,9 @@
     "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
   },
   "builderDebianPackages": {
+    "binutils": "2.44-3",
     "gcc": "4:14.2.0-1",
+    "gcc-14": "14.2.0-19",
     "libc6-dev": "2.41-12+deb13u4"
   },
   "revision": 12,
@@ -67,7 +69,11 @@
     }
   },
   "ciKit": {
-    "revision": "96844c064b05ff35a96954c8fd5a724f9fb74f96"
+    "revision": "2c39d88b516c3c2100202268454b3ab4a06f3d3a",
+    "uv": {
+      "version": "0.13.6",
+      "sha256": "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645"
+    }
   },
   "cosign": {
     "image": "gcr.io/projectsigstore/cosign:v3.1.2@sha256:d91bc4e7e95e8d2f549c747a72dc174f90579e410a1695f57f686674f84ce849",

@@ -27,7 +27,12 @@ DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
 NODE_DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
 # The C toolchain the Python builder adds, so a dependency without a wheel for
 # this CPython builds from source. Builder only: the runtimes never get it.
-BUILDER_DEBIAN_PACKAGES = ("gcc", "libc6-dev")
+# gcc-14 and binutils pin the compiler and linker; their same-source
+# dependencies (cpp-14, gcc-14-x86-64-linux-gnu, binutils-x86-64-linux-gnu)
+# require those exact versions. libc6-dev must equal the base image's libc6,
+# which the Dockerfile checks before installing; it follows the base, not
+# debianSecurity, as long as that does not carry libc6.
+BUILDER_DEBIAN_PACKAGES = ("binutils", "gcc", "gcc-14", "libc6-dev")
 # Shared libraries the Node binary needs that the Python runtime lacks; the
 # hybrid installs them because it copies only the binary.
 HYBRID_DEBIAN_PACKAGES = ("libatomic1",)
@@ -197,6 +202,17 @@ def load() -> dict[str, object]:
             )
     if not COMMIT.fullmatch(str(ci_kit.get("revision", ""))):
         raise SystemExit("ciKit.revision must be a full commit SHA")
+    ci_kit_uv = ci_kit.get("uv")
+    if (
+        not isinstance(ci_kit_uv, dict)
+        or set(ci_kit_uv) != {"version", "sha256"}
+        or not SEMVER.fullmatch(str(ci_kit_uv.get("version", "")))
+        or not SHA256.fullmatch(str(ci_kit_uv.get("sha256", "")))
+    ):
+        raise SystemExit(
+            "ciKit.uv must define exactly an exact version and the SHA-256 of "
+            "its x86_64-unknown-linux-gnu release archive"
+        )
     cosign_image = str(cosign.get("image", ""))
     if not cosign_image.startswith(
         "gcr.io/projectsigstore/cosign:v"
@@ -431,6 +447,8 @@ def values(document: dict[str, object]) -> dict[str, str]:
             f"python{python_version}-r{revision}-node{node_version}-r{node_revision}"
         ),
         "CI_KIT_REVISION": str(ci_kit["revision"]),
+        "CI_KIT_UV_VERSION": str(ci_kit["uv"]["version"]),
+        "CI_KIT_UV_SHA256": str(ci_kit["uv"]["sha256"]),
         "COSIGN_IMAGE": str(cosign["image"]),
         "COSIGN_PUBLIC_KEY_SHA256": str(cosign["publicKeySha256"]),
         "SYFT_IMAGE": str(syft["image"]),

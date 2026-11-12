@@ -106,7 +106,7 @@ ARG SECURITY_EVIDENCE_SHA256
 # The C toolchain for dependencies that publish no wheel for this CPython, as
 # "package=version" pairs; the manifest is the source of truth. The runtime
 # images never get it.
-ARG BUILDER_DEBIAN_PACKAGES=gcc=4:14.2.0-1,libc6-dev=2.41-12+deb13u4
+ARG BUILDER_DEBIAN_PACKAGES=binutils=2.44-3,gcc=4:14.2.0-1,gcc-14=14.2.0-19,libc6-dev=2.41-12+deb13u4
 
 LABEL org.opencontainers.image.title="inator3000 Python builder" \
       org.opencontainers.image.description="Pinned Python and uv builder for inator3000 applications" \
@@ -121,6 +121,12 @@ LABEL org.opencontainers.image.title="inator3000 Python builder" \
 RUN set -eu; \
     test -n "${BUILDER_DEBIAN_PACKAGES}"; \
     builder_packages="$(printf '%s' "${BUILDER_DEBIAN_PACKAGES}" | tr ',' ' ')"; \
+    libc6_dev_pin="$(printf '%s\n' ${builder_packages} | sed -n 's/^libc6-dev=//p')"; \
+    base_libc6="$(dpkg-query -W -f='${Version}' libc6)"; \
+    if [ "${libc6_dev_pin}" != "${base_libc6}" ]; then \
+      echo "builderDebianPackages.libc6-dev ${libc6_dev_pin} must equal the base libc6 ${base_libc6}" >&2; \
+      exit 1; \
+    fi; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y \
       --no-install-recommends \

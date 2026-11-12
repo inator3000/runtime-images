@@ -7,9 +7,12 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   library ships precompiled, so a read-only container (and the app
   healthcheck in it) never recompiles it; `verify_stdlib_bytecode.py` checks that.
 - `python-builder`: the same CPython ABI plus an exact `uv` version and a
-  pinned C toolchain (`gcc`, `libc6-dev`, from `builderDebianPackages`), so a
+  pinned C toolchain (`gcc`, `gcc-14`, `binutils`, `libc6-dev`, from
+  `builderDebianPackages`; `libc6-dev` must equal the base's `libc6`), so a
   dependency that publishes no wheel for this CPython builds from source in the
-  build stage. The runtimes never get a compiler.
+  build stage. Packages those pins do not fix exactly, such as
+  `linux-libc-dev` and the GCC runtime libraries, follow the trixie archive.
+  The runtimes never get a compiler.
 - `node-builder`: Node 26.13.1 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
 - `node-runtime`: Node 26.13.1, CA roots and UID/GID `10001`, with npm, npx,
@@ -159,11 +162,15 @@ current `https://grype.anchore.io/databases/v6/latest.json` entry (`built`,
 than seven days before it runs.
 
 `ciKit.revision` and the `local-image-scan` pins in `publish.yml` must name the
-same ci-kit revision. They stay at `96844c0` for now: from ci-kit `d05a4ff` on,
-`image_scan.sh` runs its Python through uv, and the release runner role is
-provisioned without uv, so a newer pin would pass pull requests (on the build
-runner) and fail the `python-*`/`node-*` publish scan. Move them only after the
-release role has uv and the Python of ci-kit's `config/python-version`.
+same ci-kit revision. From ci-kit `d05a4ff` on, `image_scan.sh` runs its Python
+through uv at the exact version in ci-kit's `config/python-version`, and the
+release runner role is provisioned without uv. The publish job therefore
+installs both into its release-local state before the rescan: the uv release
+archive pinned by `ciKit.uv` (version and SHA-256 of
+`uv-x86_64-unknown-linux-gnu.tar.gz`), then that CPython through
+`uv python install`, which checks it against the hashes the pinned uv ships.
+The cleanup step removes them with the rest of the release root. Keep
+`ciKit.uv` on a uv release that knows ci-kit's Python version.
 
 The final signer target runs as UID/GID `10002` and contains no `pip`, `uv`,
 Node, npm, or OpenSSL command-line tool. It embeds a read-only copy of the

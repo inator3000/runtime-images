@@ -212,54 +212,49 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-runtime
           image: gitea.misaka.ai/inator3000/python-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-builder
           image: gitea.misaka.ai/inator3000/python-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: node-runtime
           image: gitea.misaka.ai/inator3000/node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Node builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: node-builder
           image: gitea.misaka.ai/inator3000/node-builder:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.NODE_BUILDER_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Scan exact Python + Node runtime image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@96844c064b05ff35a96954c8fd5a724f9fb74f96
+        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-node-runtime
           image: gitea.misaka.ai/inator3000/python-node-runtime:${{ env.CI_IMAGE_TAG }}
           app-version: ${{ env.PYTHON_NODE_RUNTIME_VERSION }}
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
-          scanner-image: ${{ env.GRYPE_IMAGE }}
 
       - name: Remove local canary tags
         if: ${{ always() }}
@@ -604,6 +599,37 @@ jobs:
           scripts/verify_node_images.sh \
             "${node_runtime_image}" "${node_builder_image}" \
             "${hybrid_image}" "${RELEASE_SHA}"
+
+      # ci-kit's image_scan.sh runs its Python through uv at the exact version
+      # in its config/python-version, and the release runner role is
+      # provisioned without uv or uv-managed Python. Both live in release-local
+      # state for this job only: the uv archive is pinned by SHA-256 in
+      # versions.json (ciKit.uv), uv verifies the CPython it installs against
+      # the hashes it ships with, and the cleanup step removes both.
+      - name: Provide ci-kit's interpreter in release-local state
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv_root="${RUNTIME_RELEASE_ROOT}/ci-kit-uv"
+          mkdir -m 700 "${uv_root}" "${uv_root}/bin" "${uv_root}/python" "${uv_root}/cache"
+          archive="${uv_root}/uv.tar.gz"
+          curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${CI_KIT_UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          printf '%s  %s\n' "${CI_KIT_UV_SHA256}" "${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" -C "${uv_root}/bin" --strip-components=1 --no-same-owner
+          rm -f -- "${archive}"
+          test "$("${uv_root}/bin/uv" --version | awk '{ print $2 }')" = "${CI_KIT_UV_VERSION}"
+          IFS= read -r kit_python < "${CI_KIT_PUBLISH_ROOT}/config/python-version"
+          [[ "${kit_python}" =~ ^3\.[0-9]+\.[0-9]+$ ]]
+          UV_PYTHON_INSTALL_DIR="${uv_root}/python" UV_CACHE_DIR="${uv_root}/cache" \
+            "${uv_root}/bin/uv" python install --no-config --no-bin "${kit_python}"
+          {
+            printf 'UV_PYTHON_INSTALL_DIR=%s\n' "${uv_root}/python"
+            printf 'UV_CACHE_DIR=%s\n' "${uv_root}/cache"
+          } >> "${GITHUB_ENV}"
+          printf '%s\n' "${uv_root}/bin" >> "${GITHUB_PATH}"
 
       - name: Rescan exact publication candidates
         shell: bash
