@@ -21,17 +21,17 @@ NPM_REGISTRY = "https://registry.npmjs.org"
 # Debian packages of the Python base whose exact security builds are installed
 # on top of the upstream image: those the upstream slim image still ships at an
 # older build than Debian 13's security archive.
-DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
+DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g")
 # The Node images use the upstream Debian 13 slim base too and get the same
 # treatment for the packages it ships behind the security archive.
-NODE_DEBIAN_SECURITY_PACKAGES = ("zlib1g",)
+NODE_DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g")
 # The C toolchain the Python builder adds, so a dependency without a wheel for
 # this CPython builds from source. Builder only: the runtimes never get it.
 # gcc-14 and binutils pin the compiler and linker; their same-source
 # dependencies (cpp-14, gcc-14-x86-64-linux-gnu, binutils-x86-64-linux-gnu)
 # require those exact versions. libc6-dev must equal the base image's libc6,
-# which the Dockerfile checks before installing; it follows the base, not
-# debianSecurity, as long as that does not carry libc6.
+# which the Dockerfile checks before installing; while debianSecurity carries
+# libc6, that is the version it follows.
 BUILDER_DEBIAN_PACKAGES = ("binutils", "gcc", "gcc-14", "libc6-dev")
 # Shared libraries the Node binary needs that the Python runtime lacks; the
 # hybrid installs them because it copies only the binary.

@@ -12,15 +12,17 @@
     "debianVersion": "3.5.7-1~deb13u3"
   },
   "debianSecurity": {
+    "libc6": "2.41-12+deb13u5",
+    "libc-bin": "2.41-12+deb13u5",
     "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
   },
   "builderDebianPackages": {
     "binutils": "2.44-3",
     "gcc": "4:14.2.0-1",
     "gcc-14": "14.2.0-19",
-    "libc6-dev": "2.41-12+deb13u4"
+    "libc6-dev": "2.41-12+deb13u5"
   },
-  "revision": 12,
+  "revision": 13,
   "node": {
     "version": "26.13.1",
     "upstreamNpmVersion": "11.20.0",
@@ -28,12 +30,14 @@
     "caBundleSha256": "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7",
     "image": "node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc",
     "debianSecurity": {
+      "libc6": "2.41-12+deb13u5",
+      "libc-bin": "2.41-12+deb13u5",
       "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
     },
     "hybridDebianPackages": {
       "libatomic1": "14.2.0-19"
     },
-    "revision": 10,
+    "revision": 11,
     "builder": {
       "npm": {
         "version": "12.0.2",

@@ -30,15 +30,15 @@ Both Python targets also install and verify the exact Debian security build of
 `versions.json`. The shared stage upgrades all three packages atomically, so
 the runtime and builder retain identical OpenSSL userspace. The same stage
 installs the exact Debian security builds listed under `debianSecurity`
-(on the 3.15.2 base only `zlib1g`; the base already ships every other
-Debian 13 security build) over the upstream slim image, verifies every installed version, and records the
+(on the 3.15.2 base `libc6`/`libc-bin` and `zlib1g`; the base already ships
+every other Debian 13 security build) over the upstream slim image, verifies every installed version, and records the
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
 label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
 targets do the same for their Debian 13 base with `node.debianSecurity`
-(`zlib1g`). A new fixable High/Critical finding in one of
+(`libc6`/`libc-bin`, `zlib1g`). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.15.2-uv0.13.7-r12`) and of the security evidence, so a uv
+the builder tag (`3.15.2-uv0.13.7-r13`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 
