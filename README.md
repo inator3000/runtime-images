@@ -239,13 +239,37 @@ is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
 The upstream image's npm 11.20.0 is verified before the stages diverge. Only the
-builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
+builder replaces it: npm 12.0.2, `tar` 7.5.24, `ip-address` 10.3.1,
 `brace-expansion` 5.0.12 and `undici` 6.29.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.
 The manifest and embedded security evidence bind all artifact hashes, while the
 build and post-build verifier reject any stale copy of those packages anywhere
 in npm's bundled dependency tree. Runtime and hybrid targets still remove or
 omit every package manager and do not fetch these builder-only artifacts.
+
+### Time-boxed scan exceptions (node-builder only)
+
+ci-kit's scanner has no consumer exception, so a build-stage advisory that no
+upstream release fixes yet would block every release. For that case only,
+`security/scan-exceptions.json` can name exact advisories in one exact npm
+package version at its one location in npm's bundled tree of **node-builder**,
+with the owner's approval, a tracking issue and an expiry at most 31 days after
+approval. `scripts/scan_node_builder.sh` runs ci-kit's scanner (at
+`ciKit.revision`) on node-builder in report mode, lists every copy of the
+excepted packages in the image, and `scripts/scan_exceptions.py gate` fails
+unless every fixable High/Critical finding is a listed advisory in that single
+copy at that version before the expiry. Any other finding, a second copy, a
+different version, an expired statement or a summary it cannot read exactly
+blocks; the PR scan and the release rescan both go through it. No other image
+can carry an exception (runtime images ship inside applications), and
+application image gates never see this file: node-builder is a build stage
+whose npm tree no application copies into its final image. A tar override bump
+makes the statement refuse to load until it is reviewed.
+
+Current statement: npm 12.0.2's bundled `tar` 7.5.24, 15 High advisories
+(GHSA published 2026-12-02) fixed only in tar 8.x, which no npm release bundles
+and which breaks npm 12; approved by Misaka 2026-12-05, expires 2027-01-04,
+tracked in runtime-images#38.
 
 The first Node release may publish discovery tags, but the release summary
 provides the only references consumers are permitted to use:

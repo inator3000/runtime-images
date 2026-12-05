@@ -46,6 +46,7 @@ jobs:
             scripts/scan_signer_bundle.sh \
             scripts/verify_images.sh \
             scripts/verify_node_images.sh \
+            scripts/scan_node_builder.sh \
             scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
             scripts/publish_attestation.sh \
@@ -98,6 +99,7 @@ jobs:
             scripts/scan_signer_bundle.sh \
             scripts/verify_images.sh \
             scripts/verify_node_images.sh \
+            scripts/scan_node_builder.sh \
             scripts/verify_signer_image.sh \
             scripts/publish_image.sh \
             scripts/publish_attestation.sh \
@@ -238,14 +240,33 @@ jobs:
           app-revision: ${{ gitea.sha }}
           repository-directory: ${{ github.workspace }}
 
-      - name: Scan exact Node builder image
-        uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
+      # node-builder is the one image with a time-boxed scan exception
+      # (security/scan-exceptions.json): ci-kit's scanner runs in report mode
+      # and scripts/scan_exceptions.py blocks every finding no unexpired
+      # statement covers. It needs the kit's scripts at ciKit.revision.
+      - name: Check out the pinned ci-kit scanner for node-builder
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          app-name: node-builder
-          image: gitea.misaka.ai/inator3000/node-builder:${{ env.CI_IMAGE_TAG }}
-          app-version: ${{ env.NODE_BUILDER_VERSION }}
-          app-revision: ${{ gitea.sha }}
-          repository-directory: ${{ github.workspace }}
+          repository: inator3000/ci-kit
+          ref: ${{ env.CI_KIT_REVISION }}
+          path: .node-builder-ci-kit
+          persist-credentials: false
+
+      - name: Scan exact Node builder image with its scan exceptions
+        shell: bash
+        run: |
+          set -euo pipefail
+          kit_root="${RUNNER_TEMP:?}/node-builder-ci-kit"
+          test ! -e "${kit_root}"
+          mv "${SOURCE_ROOT}/.node-builder-ci-kit" "${kit_root}"
+          test "$(git -C "${kit_root}" rev-parse HEAD)" = "${CI_KIT_REVISION}"
+          printf 'NODE_BUILDER_CI_KIT_ROOT=%s\n' "${kit_root}" >> "${GITHUB_ENV}"
+          cd "${SOURCE_ROOT}"
+          scripts/scan_node_builder.sh \
+            "${kit_root}" \
+            "gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}" \
+            "${NODE_BUILDER_VERSION}" \
+            "${GITHUB_SHA}"
 
       - name: Scan exact Python + Node runtime image
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
@@ -267,6 +288,11 @@ jobs:
             "gitea.misaka.ai/inator3000/node-builder:${CI_IMAGE_TAG}" \
             "gitea.misaka.ai/inator3000/python-node-runtime:${CI_IMAGE_TAG}" \
             >/dev/null 2>&1 || true
+          case "${NODE_BUILDER_CI_KIT_ROOT:-}" in
+            "") ;;
+            "${RUNNER_TEMP:?}"/node-builder-ci-kit) rm -rf -- "${NODE_BUILDER_CI_KIT_ROOT}" ;;
+            *) echo "refusing unexpected ci-kit checkout" >&2; exit 1 ;;
+          esac
           if [ -n "${SOURCE_ASSERT_GIT_HOME:-}" ]; then
             case "${SOURCE_ASSERT_GIT_HOME}" in
               "${RUNNER_TEMP:?}"/runtime-source-assert.*)
@@ -652,6 +678,12 @@ jobs:
             local version="${3:?version is required}"
             local scan_image="${image%:*}:sha-${RELEASE_SHA}"
             docker tag "${image}" "${scan_image}"
+            if [ "${app}" = node-builder ]; then
+              CI_GRYPE_IMAGE="${GRYPE_IMAGE}" scripts/scan_node_builder.sh \
+                "${CI_KIT_PUBLISH_ROOT}" "${scan_image}" "${version}" "${RELEASE_SHA}"
+              docker image rm "${scan_image}" >/dev/null
+              return
+            fi
             CI_KIT_ROOT="${CI_KIT_PUBLISH_ROOT}" \
             CI_APP_NAME="${app}" CI_COMMIT_SHA="${RELEASE_SHA}" \
             CI_DEPLOY_DIR="${SOURCE_ROOT}" CI_GRYPE_IMAGE="${GRYPE_IMAGE}" \
