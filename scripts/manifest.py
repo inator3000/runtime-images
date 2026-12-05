@@ -24,7 +24,13 @@ NPM_REGISTRY = "https://registry.npmjs.org"
 DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g")
 # The Node images use the upstream Debian 13 slim base too and get the same
 # treatment for the packages it ships behind the security archive.
-NODE_DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g")
+NODE_DEBIAN_SECURITY_PACKAGES = (
+    "libc6",
+    "libc-bin",
+    "zlib1g",
+    "libssl3t64",
+    "openssl-provider-legacy",
+)
 # The C toolchain the Python builder adds, so a dependency without a wheel for
 # this CPython builds from source. Builder only: the runtimes never get it.
 # gcc-14 and binutils pin the compiler and linker; their same-source

@@ -35,7 +35,8 @@ every other Debian 13 security build) over the upstream slim image, verifies eve
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
 label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
 targets do the same for their Debian 13 base with `node.debianSecurity`
-(`libc6`/`libc-bin`, `zlib1g`). A new fixable High/Critical finding in one of
+(`libc6`/`libc-bin`, `zlib1g`, and the base's own `libssl3t64` and
+`openssl-provider-legacy`; Node itself embeds its OpenSSL). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
 the builder tag (`3.15.2-uv0.13.7-r14`) and of the security evidence, so a uv
