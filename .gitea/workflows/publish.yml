@@ -56,6 +56,11 @@ jobs:
   images:
     # Credential-free and runs pull-request code, so it stays off the release VM:
     # `build` already runs every app's PR code with docker.
+    # A pull request builds and scans every image. A release tag builds and
+    # scans only its own family, the images its `publish` job publishes
+    # (python-*: python-runtime, python-builder; node-*: node-runtime,
+    # node-builder, python-node-runtime), so one family's advisory cannot hold
+    # back the other family's release (tests/test_release_families.py).
     runs-on: gitea-runner-build
     timeout-minutes: 120
     steps:
@@ -108,6 +113,7 @@ jobs:
             scripts/refetch_release_tag.sh
 
       - name: Build Python runtime and builder targets
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -146,6 +152,7 @@ jobs:
           scripts/verify_images.sh "${runtime_image}" "${builder_image}" "${GITHUB_SHA}"
 
       - name: Build Node runtime, builder and hybrid targets
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/node-') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -214,6 +221,7 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact runtime image
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/python-') }}
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-runtime
@@ -223,6 +231,7 @@ jobs:
           repository-directory: ${{ github.workspace }}
 
       - name: Scan exact builder image
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/python-') }}
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-builder
@@ -232,6 +241,7 @@ jobs:
           repository-directory: ${{ github.workspace }}
 
       - name: Scan exact Node runtime image
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/node-') }}
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: node-runtime
@@ -245,6 +255,7 @@ jobs:
       # and scripts/scan_exceptions.py blocks every finding no unexpired
       # statement covers. It needs the kit's scripts at ciKit.revision.
       - name: Check out the pinned ci-kit scanner for node-builder
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/node-') }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: inator3000/ci-kit
@@ -253,6 +264,7 @@ jobs:
           persist-credentials: false
 
       - name: Scan exact Node builder image with its scan exceptions
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/node-') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -269,6 +281,7 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: Scan exact Python + Node runtime image
+        if: ${{ gitea.event_name == 'pull_request' || startsWith(gitea.ref, 'refs/tags/node-') }}
         uses: https://gitea.misaka.ai/inator3000/ci-kit/actions/local-image-scan@2c39d88b516c3c2100202268454b3ab4a06f3d3a
         with:
           app-name: python-node-runtime

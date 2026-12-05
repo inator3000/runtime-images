@@ -56,9 +56,14 @@ through an existing discovery tag.
 
 ## CI and release boundary
 
-Pull requests and tag pushes build, verify and scan all five non-signer image
-targets in the `images` job on the fleet's `gitea-runner-build` runner, which
-already runs every app's pull-request code with docker. That job is deliberately
+Pull requests build, verify and scan all five non-signer image targets in the
+`images` job on the fleet's `gitea-runner-build` runner, which already runs
+every app's pull-request code with docker. A tag push does the same for its own
+family only, exactly the images that tag publishes: `python-*` builds and scans
+python-runtime and python-builder, `node-*` builds and scans node-runtime,
+node-builder and python-node-runtime. An advisory in one family therefore
+blocks only that family's release; the other tag on the same commit still
+publishes (`tests/test_release_families.py` dry-runs the job per event). That job is deliberately
 credential-free: it receives no registry, Cosign, source or authority secret and
 cannot publish. Python and Node tag pushes rebuild the relevant candidates in the
 separate `publish` job on `gitea-runner-release`. Signer tags build the
