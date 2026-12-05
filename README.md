@@ -239,7 +239,7 @@ is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
 The upstream image's npm 11.20.0 is verified before the stages diverge. Only the
-builder replaces it: npm 12.0.2, `tar` 7.5.24, `ip-address` 10.3.1,
+builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
 `brace-expansion` 5.0.12 and `undici` 6.29.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.
 The manifest and embedded security evidence bind all artifact hashes, while the
@@ -266,10 +266,12 @@ application image gates never see this file: node-builder is a build stage
 whose npm tree no application copies into its final image. A tar override bump
 makes the statement refuse to load until it is reviewed.
 
-Current statement: npm 12.0.2's bundled `tar` 7.5.24, 15 High advisories
-(GHSA published 2026-12-02) fixed only in tar 8.x, which no npm release bundles
-and which breaks npm 12; approved by Misaka 2026-12-05, expires 2027-01-04,
-tracked in runtime-images#38.
+Current statement: npm 12.0.2's bundled `tar` 7.5.21, 16 High advisories
+(GHSA published 2026-12-01/02). 15 are fixed only in tar 8.x, which no npm
+release bundles and which breaks npm 12; GHSA-ph3c-p786-j4rp is fixed in
+7.5.24, but every tar from 7.5.22 adds four other High advisories
+(`>= 7.5.22, < 8.0.0`), so 7.5.21 stays. Approved by Misaka 2026-12-05,
+expires 2027-01-04, tracked in runtime-images#38.
 
 The first Node release may publish discovery tags, but the release summary
 provides the only references consumers are permitted to use:

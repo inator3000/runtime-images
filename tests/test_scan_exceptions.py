@@ -28,7 +28,7 @@ def statement(**changes: object) -> dict[str, object]:
     base: dict[str, object] = {
         "image": "node-builder",
         "package": "tar",
-        "version": "7.5.24",
+        "version": "7.5.21",
         "location": NPM_TAR,
         "vulnerabilities": list(EXCEPTED),
         "justification": "build stage only",
@@ -99,11 +99,11 @@ def summary(
     return "\n".join(lines) + "\n"
 
 
-def tar_rows(ids: list[str], version: str = "7.5.24") -> list[tuple[str, str, str, str]]:
+def tar_rows(ids: list[str], version: str = "7.5.21") -> list[tuple[str, str, str, str]]:
     return [("High", vulnerability, "tar", version) for vulnerability in ids]
 
 
-ONE_COPY = [{"name": "tar", "version": "7.5.24", "path": NPM_TAR}]
+ONE_COPY = [{"name": "tar", "version": "7.5.21", "path": NPM_TAR}]
 TODAY = date(2026, 12, 6)
 
 
@@ -168,6 +168,11 @@ class GateTests(unittest.TestCase):
         )
         self.assertEqual(len(findings), 16)
         self.assertEqual({finding.package for finding in findings}, {"tar"})
+        # The shipped statement covers exactly these sixteen, in the one copy.
+        accepted, blocking, notes = evaluate(
+            findings, load(), image="node-builder", inventory=ONE_COPY, today=TODAY
+        )
+        self.assertEqual((len(accepted), blocking, notes), (16, [], []))
 
     def test_accepts_only_the_listed_advisories_in_the_one_bundled_copy(self) -> None:
         statements = load_statements(statement())
@@ -178,7 +183,7 @@ class GateTests(unittest.TestCase):
     def test_any_other_finding_still_blocks(self) -> None:
         statements = load_statements(statement())
         rows = tar_rows(EXCEPTED) + [
-            ("High", "GHSA-ph3c-p786-j4rp", "tar", "7.5.24"),
+            ("High", "GHSA-25mm-r35j-6hgm", "tar", "7.5.21"),
             ("Critical", "CVE-2026-0001", "openssl", "3.5.9"),
             ("High", "GHSA-3wwj-8j6r-q339", "minimatch", "10.0.0"),
         ]
@@ -186,18 +191,18 @@ class GateTests(unittest.TestCase):
         self.assertEqual(len(accepted), 3)
         self.assertEqual(
             [finding.vulnerability for finding in blocking],
-            ["GHSA-ph3c-p786-j4rp", "CVE-2026-0001", "GHSA-3wwj-8j6r-q339"],
+            ["GHSA-25mm-r35j-6hgm", "CVE-2026-0001", "GHSA-3wwj-8j6r-q339"],
         )
 
     def test_another_tar_version_is_not_covered(self) -> None:
         statements = load_statements(statement())
-        _, blocking, _ = gate(summary(tar_rows(EXCEPTED, "7.5.21")), statements)
+        _, blocking, _ = gate(summary(tar_rows(EXCEPTED, "7.5.24")), statements)
         self.assertEqual(len(blocking), 3)
 
     def test_a_second_copy_of_the_package_voids_the_exception(self) -> None:
         statements = load_statements(statement())
         inventory = ONE_COPY + [
-            {"name": "tar", "version": "7.5.24", "path": "/opt/app/node_modules/tar"}
+            {"name": "tar", "version": "7.5.21", "path": "/opt/app/node_modules/tar"}
         ]
         accepted, blocking, notes = gate(
             summary(tar_rows(EXCEPTED)), statements, inventory=inventory
@@ -284,10 +289,10 @@ class CommandLineTests(unittest.TestCase):
         ):
             status, output = self.run_gate(summary(tar_rows(EXCEPTED)), ONE_COPY)
             self.assertEqual(status, 0, output)
-            rows = tar_rows(EXCEPTED) + [("High", "GHSA-ph3c-p786-j4rp", "tar", "7.5.24")]
+            rows = tar_rows(EXCEPTED) + [("High", "GHSA-25mm-r35j-6hgm", "tar", "7.5.21")]
             status, output = self.run_gate(summary(rows), ONE_COPY)
             self.assertEqual(status, 1, output)
-            self.assertIn("GHSA-ph3c-p786-j4rp", output)
+            self.assertIn("GHSA-25mm-r35j-6hgm", output)
             status, output = self.run_gate("not a ci-kit summary\n", ONE_COPY)
             self.assertEqual(status, 2, output)
 

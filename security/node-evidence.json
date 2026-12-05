@@ -20,9 +20,9 @@
       },
       "overrides": {
         "tar": {
-          "version": "7.5.24",
-          "artifact": "https://registry.npmjs.org/tar/-/tar-7.5.24.tgz",
-          "sha256": "c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6"
+          "version": "7.5.21",
+          "artifact": "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz",
+          "sha256": "bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1"
         },
         "ip-address": {
           "version": "10.3.1",

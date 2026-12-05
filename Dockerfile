@@ -288,8 +288,8 @@ ARG NODE_VERSION=26.13.1
 ARG NODE_UPSTREAM_NPM_VERSION=11.20.0
 ARG NPM_VERSION=12.0.2
 ARG NPM_SHA256=5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1
-ARG NPM_OVERRIDE_TAR_VERSION=7.5.24
-ARG NPM_OVERRIDE_TAR_SHA256=c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6
+ARG NPM_OVERRIDE_TAR_VERSION=7.5.21
+ARG NPM_OVERRIDE_TAR_SHA256=bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1
 ARG NPM_OVERRIDE_IP_ADDRESS_VERSION=10.3.1
 ARG NPM_OVERRIDE_IP_ADDRESS_SHA256=ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5
 ARG NPM_OVERRIDE_BRACE_EXPANSION_VERSION=5.0.12
@@ -322,9 +322,9 @@ LABEL org.opencontainers.image.title="inator3000 Node builder" \
 ADD --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1 \
     https://registry.npmjs.org/npm/-/npm-12.0.2.tgz \
     /tmp/npm-12.0.2.tgz
-ADD --checksum=sha256:c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6 \
-    https://registry.npmjs.org/tar/-/tar-7.5.24.tgz \
-    /tmp/tar-7.5.24.tgz
+ADD --checksum=sha256:bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1 \
+    https://registry.npmjs.org/tar/-/tar-7.5.21.tgz \
+    /tmp/tar-7.5.21.tgz
 ADD --checksum=sha256:ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5 \
     https://registry.npmjs.org/ip-address/-/ip-address-10.3.1.tgz \
     /tmp/ip-address-10.3.1.tgz
@@ -340,7 +340,7 @@ RUN set -eu; \
     test "$(npm --version)" = "${NODE_UPSTREAM_NPM_VERSION}"; \
     test "$(sha256sum /tmp/npm-12.0.2.tgz | awk '{ print $1 }')" = \
       "${NPM_SHA256}"; \
-    test "$(sha256sum /tmp/tar-7.5.24.tgz | awk '{ print $1 }')" = \
+    test "$(sha256sum /tmp/tar-7.5.21.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_TAR_SHA256}"; \
     test "$(sha256sum /tmp/ip-address-10.3.1.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_IP_ADDRESS_SHA256}"; \
@@ -355,7 +355,7 @@ RUN set -eu; \
       --directory "${npm_root}" --strip-components=1 --no-same-owner; \
     rm -rf "${npm_root}/node_modules/tar"; \
     mkdir -p "${npm_root}/node_modules/tar"; \
-    tar --extract --gzip --file /tmp/tar-7.5.24.tgz \
+    tar --extract --gzip --file /tmp/tar-7.5.21.tgz \
       --directory "${npm_root}/node_modules/tar" \
       --strip-components=1 --no-same-owner; \
     rm -rf "${npm_root}/node_modules/ip-address"; \
@@ -383,7 +383,7 @@ RUN set -eu; \
       "picomatch=${NPM_BUNDLED_PICOMATCH_VERSION}"; \
     rm -f \
       /tmp/npm-12.0.2.tgz \
-      /tmp/tar-7.5.24.tgz \
+      /tmp/tar-7.5.21.tgz \
       /tmp/ip-address-10.3.1.tgz \
       /tmp/brace-expansion-5.0.12.tgz \
       /tmp/undici-6.29.1.tgz \
