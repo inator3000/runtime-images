@@ -9,7 +9,7 @@
     "sha256": "2c9bdc4a872b60a93c5f26c0791089ea11585a4f9d3b3c017d78eb8487505e25"
   },
   "openssl": {
-    "debianVersion": "3.5.7-1~deb13u3"
+    "debianVersion": "3.5.10-1~deb13u1"
   },
   "debianSecurity": {
     "libc6": "2.41-12+deb13u5",
@@ -22,7 +22,7 @@
     "gcc-14": "14.2.0-19",
     "libc6-dev": "2.41-12+deb13u5"
   },
-  "revision": 13,
+  "revision": 14,
   "node": {
     "version": "26.13.1",
     "upstreamNpmVersion": "11.20.0",
