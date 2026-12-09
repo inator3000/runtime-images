@@ -174,6 +174,24 @@ class GateTests(unittest.TestCase):
         )
         self.assertEqual((len(accepted), blocking, notes), (16, [], []))
 
+    def test_the_real_run_16593_summary_is_fully_covered_by_the_shipped_statement(self) -> None:
+        # Grype DB 2026-12-09 adds GHSA-343g-5v7x-x325 and GHSA-5qxq-cgm8-6j7r
+        # (tar < 8.0.0) to the sixteen of run 16173; the node-builder gate of
+        # runtime-images#40 blocked on exactly those two.
+        fixture = ROOT / "tests/fixtures/node-builder-scan-run16593.md"
+        revision = "59c4c95c231fd742034d8f505530ffa16e769259"
+        findings = parse_summary(
+            fixture.read_text(encoding="utf-8"),
+            target="gitea.misaka.ai/inator3000/node-builder:sha-" + revision,
+            revision=revision,
+        )
+        self.assertEqual(len(findings), 18)
+        self.assertEqual({finding.package for finding in findings}, {"tar"})
+        accepted, blocking, notes = evaluate(
+            findings, load(), image="node-builder", inventory=ONE_COPY, today=date(2026, 12, 9)
+        )
+        self.assertEqual((len(accepted), blocking, notes), (18, [], []))
+
     def test_accepts_only_the_listed_advisories_in_the_one_bundled_copy(self) -> None:
         statements = load_statements(statement())
         accepted, blocking, _ = gate(summary(tar_rows(EXCEPTED)), statements)

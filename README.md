@@ -271,8 +271,9 @@ application image gates never see this file: node-builder is a build stage
 whose npm tree no application copies into its final image. A tar override bump
 makes the statement refuse to load until it is reviewed.
 
-Current statement: npm 12.0.2's bundled `tar` 7.5.21, 16 High advisories
-(GHSA published 2026-12-01/02). 15 are fixed only in tar 8.x, which no npm
+Current statement: npm 12.0.2's bundled `tar` 7.5.21, 18 High advisories
+(GHSA published 2026-12-01/02, plus GHSA-343g-5v7x-x325 and
+GHSA-5qxq-cgm8-6j7r of 2026-12-07, added with r15). 17 are fixed only in tar 8.x, which no npm
 release bundles and which breaks npm 12; GHSA-ph3c-p786-j4rp is fixed in
 7.5.24, but every tar from 7.5.22 adds four other High advisories
 (`>= 7.5.22, < 8.0.0`), so 7.5.21 stays. Approved by Misaka 2026-12-05,
