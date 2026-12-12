@@ -46,7 +46,7 @@ DOCKERFILE_FRONTEND_IMAGE = re.compile(
     r"^docker/dockerfile:[0-9][A-Za-z0-9._-]{0,63}@sha256:[0-9a-f]{64}$"
 )
 ATTESTATION_TYPE = "attestation-manifest"
-SOURCE = "https://gitea.misaka.ai/inator3000/runtime-images"
+SOURCE = "https://github.com/inator3000/runtime-images"
 MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
 
 

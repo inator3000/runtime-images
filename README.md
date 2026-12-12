@@ -25,6 +25,53 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
 - `signer-runtime`: a standalone, policy-bound Ed25519 signer rootfs with exact,
   hash-verified `agent-kit` and cryptographic wheels declared by the manifest.
 
+## Public images
+
+`python-runtime`, `python-builder` and `node-builder` are public on GHCR. Each
+release is copied there after its Gitea publication (`ghcr` job of
+`.gitea/workflows/publish.yml`; `.gitea/workflows/ghcr-backfill.yml` copies
+earlier releases). The copy is byte-for-byte: the same OCI index digest, the
+same linux/amd64 image, the same BuildKit attestation manifest (SLSA v1
+provenance with `mode=max` and an SPDX SBOM), and any Cosign attachment of that
+digest, under the same tag. The other images (`node-runtime`,
+`python-node-runtime`, `signer-runtime`) stay on the private registry.
+
+Current releases:
+
+| Image | Reference |
+|---|---|
+| python-runtime | `ghcr.io/inator3000/python-runtime:3.15.2-r15@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b` |
+| python-builder | `ghcr.io/inator3000/python-builder:3.15.2-uv0.13.7-r15@sha256:1f9e6291738b1b182c2fd43429644147ebf4f8f4604296c49341956f4ec38569` |
+| node-builder | `ghcr.io/inator3000/node-builder:26.13.1-npm12.0.2-r10@sha256:951565a094b3017a00a818fc5b3f2d7dcea6f23d2114c40913e86805dfb6a36b` |
+
+Always pull by digest; a tag is only a name for it. To check what you pulled:
+
+```sh
+# The digest is the identity: Docker refuses content that does not hash to it.
+docker pull ghcr.io/inator3000/python-runtime@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b
+
+# Provenance and SBOM travel inside the index.
+docker buildx imagetools inspect \
+  ghcr.io/inator3000/python-runtime@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b \
+  --format '{{ json .Provenance }}'
+
+# A runtime that carries CPython backports also has a Cosign-signed OpenVEX
+# attestation; verify it with the key in this repository.
+cosign verify-attestation --key security/cosign.pub --type openvex \
+  --insecure-ignore-tlog ghcr.io/inator3000/python-runtime@sha256:<digest>
+```
+
+The current releases carry no backports (`security/evidence.json` lists
+none), so they have no Cosign attestation: their digest, provenance and SBOM are
+the evidence. The `org.opencontainers.image.revision` label and the provenance
+name the source commit. From the next revision on, the
+`org.opencontainers.image.source` label names
+`https://github.com/inator3000/runtime-images`.
+
+This repository is MIT licensed (`LICENSE`). The images contain upstream
+software under its own licences (CPython, Node.js, npm, uv, Debian packages);
+the SBOM of each image lists them.
+
 Both Python targets also install and verify the exact Debian security build of
 `libssl3t64`, `openssl`, and `openssl-provider-legacy` declared in
 `versions.json`. The shared stage upgrades all three packages atomically, so
@@ -48,8 +95,9 @@ the matching protected Git tag: `python-<python-version>-r<revision>` for Python
 `node-<node-version>-r<revision>` for Node. The Python revision counter never
 restarts across Python versions (3.14.6 ended at r4, 3.14.8 ran r5–r8, 3.14.10
 ran r9–r11, 3.15.2 started at r12): ci-kit names its runtime trains and archived trust policies
-after the tag's `-rN`. Consumers must authenticate to the private registry and accept only
-`repository@sha256:<digest>`. OCI tags are discovery metadata, never release
+after the tag's `-rN`. Consumers accept only `repository@sha256:<digest>`, either
+from the Gitea registry (authenticated) or, for the three public bases, from
+their byte-identical GHCR copy. OCI tags are discovery metadata, never release
 authority. A retry publishes and verifies its
 own content-addressed image and evidence; it never substitutes the digest found
 through an existing discovery tag.
@@ -87,11 +135,9 @@ push or write scope; registry credentials remain separate.
 
 Temporary release boundary: the `inator-release` controller is not
 provisioned yet, so the `publish` job runs on a persistent runner. Up to the r4
-Python and r3 Node revisions that was `inator-dev`, a shared host that also
-holds every app's deploy checkout. Since 2026-10-01 it is `gitea-runner-release`,
-a VM of its own (the `release` role of NERV/gitea-tools, added in
-NERV/gitea-tools#5) that runs only protected-tag jobs: `publish` and the signer
-release. No pull-request code and no app's build, check or deploy job runs
+Python and r3 Node revisions that was `inator-dev`, a shared host. Since
+2026-10-01 it is `gitea-runner-release`, a VM of its own that runs only
+protected-tag jobs: `publish` and the signer release. No pull-request code and no app's build, check or deploy job runs
 there. Its runner evidence records `runner=gitea-runner-release` and
 `disposable=0` instead of one-shot lifecycle evidence, and the job removes only
 the candidate images and release-local state it created. The VM persists
@@ -276,7 +322,7 @@ Current statement: npm 12.0.2's bundled `tar` 7.5.21, 18 High advisories
 GHSA-5qxq-cgm8-6j7r of 2026-12-07, added with r15). 17 are fixed only in tar 8.x, which no npm
 release bundles and which breaks npm 12; GHSA-ph3c-p786-j4rp is fixed in
 7.5.24, but every tar from 7.5.22 adds four other High advisories
-(`>= 7.5.22, < 8.0.0`), so 7.5.21 stays. Approved by Misaka 2026-12-05,
+(`>= 7.5.22, < 8.0.0`), so 7.5.21 stays. Approved 2026-12-05,
 expires 2027-01-04, tracked in runtime-images#38.
 
 The first Node release may publish discovery tags, but the release summary

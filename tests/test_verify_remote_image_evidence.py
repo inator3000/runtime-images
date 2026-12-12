@@ -77,7 +77,7 @@ def evidence() -> dict[str, object]:
                 "ai.misaka.inator.runtime.kind": "signer-runtime",
                 "org.opencontainers.image.revision": REVISION,
                 "org.opencontainers.image.source": (
-                    "https://gitea.misaka.ai/inator3000/runtime-images"
+                    "https://github.com/inator3000/runtime-images"
                 ),
                 "org.opencontainers.image.version": TAG,
             }
@@ -248,6 +248,16 @@ class RemoteImageEvidenceTests(unittest.TestCase):
                     ] = "f" * 40
                 with self.assertRaises(EvidenceError):
                     verify_fixture(documents)
+
+    def test_a_new_release_must_name_the_public_source_repository(self) -> None:
+        # GHCR links a package to its repository through this label, so a
+        # release that still names the private Gitea repository is refused.
+        documents = copy.deepcopy(evidence())
+        documents["config"]["config"]["Labels"][
+            "org.opencontainers.image.source"
+        ] = "https://gitea.misaka.ai/inator3000/runtime-images"
+        with self.assertRaises(EvidenceError):
+            verify_fixture(documents)
 
     def test_accepts_either_buildkit_spelling_of_the_invocation_identity(
         self,

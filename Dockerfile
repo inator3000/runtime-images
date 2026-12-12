@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONHASHSEED=random
 
-LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
+LABEL org.opencontainers.image.source="https://github.com/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       ai.misaka.inator.python.version="3.15.2" \
       ai.misaka.inator.python.upstream="python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928" \
@@ -239,7 +239,7 @@ ARG NODE_SECURITY_EVIDENCE_SHA256
 # Exact Debian 13 security builds installed over the upstream Node slim image.
 ARG NODE_DEBIAN_SECURITY_UPGRADES=libc6=2.41-12+deb13u6,libc-bin=2.41-12+deb13u6,zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1,libssl3t64=3.5.10-1~deb13u1,openssl-provider-legacy=3.5.10-1~deb13u1
 
-LABEL org.opencontainers.image.source="https://gitea.misaka.ai/inator3000/runtime-images" \
+LABEL org.opencontainers.image.source="https://github.com/inator3000/runtime-images" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       ai.misaka.inator.node.version="${NODE_VERSION}" \
       ai.misaka.inator.node.upstream="node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc" \

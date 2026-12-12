@@ -1,0 +1,67 @@
+name: GHCR backfill
+
+# Copies already released public bases to ghcr.io/inator3000/<name>, the same
+# way the `ghcr` job of publish.yml copies a new release: the same index
+# digest, its BuildKit attestations and any Cosign attachments, under the same
+# tag. scripts/copy_to_ghcr.sh refuses every image except python-runtime,
+# python-builder and node-builder, and any reference whose Gitea tag no longer
+# names its digest. Without the XGHCR_* organisation secrets nothing is copied.
+#
+# Left empty, `references` copies the bases the applications use today.
+
+on:
+  workflow_dispatch:
+    inputs:
+      references:
+        description: >-
+          Space-separated gitea.misaka.ai/inator3000/<name>:<tag>@sha256:<digest>;
+          empty for the default set
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-images-ghcr-backfill
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Copy the released digests
+        shell: bash
+        env:
+          GHCR_USER: ${{ secrets.XGHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.XGHCR_TOKEN }}
+          SOURCE_REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          REQUESTED: ${{ inputs.references }}
+          DEFAULT_REFERENCES: >-
+            gitea.misaka.ai/inator3000/python-runtime:3.15.2-r15@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b
+            gitea.misaka.ai/inator3000/python-builder:3.15.2-uv0.13.7-r15@sha256:1f9e6291738b1b182c2fd43429644147ebf4f8f4604296c49341956f4ec38569
+            gitea.misaka.ai/inator3000/node-builder:26.13.1-npm12.0.2-r10@sha256:951565a094b3017a00a818fc5b3f2d7dcea6f23d2114c40913e86805dfb6a36b
+        run: |
+          set -euo pipefail
+          read -r -a references <<< "${REQUESTED:-${DEFAULT_REFERENCES}}"
+          test "${#references[@]}" -gt 0
+          if [ -z "${GHCR_USER}" ] || [ -z "${GHCR_TOKEN}" ]; then
+            echo "::notice::XGHCR_USER or XGHCR_TOKEN is not set; nothing copied to GHCR"
+            exit 0
+          fi
+          scripts/install_crane.sh "${RUNNER_TEMP}/crane"
+          CRANE="${RUNNER_TEMP}/crane" scripts/copy_to_ghcr.sh "${references[@]}"
+          {
+            echo "## Copied to GHCR"
+            for reference in "${references[@]}"; do
+              name="${reference#gitea.misaka.ai/inator3000/}"
+              echo "- \`ghcr.io/inator3000/${name}\`"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"

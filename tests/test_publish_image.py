@@ -212,7 +212,7 @@ class PublishImageTests(unittest.TestCase):
                         "ai.misaka.inator.runtime.kind": "python-runtime",
                         "org.opencontainers.image.revision": REVISION,
                         "org.opencontainers.image.source": (
-                            "https://gitea.misaka.ai/inator3000/runtime-images"
+                            "https://github.com/inator3000/runtime-images"
                         ),
                         "org.opencontainers.image.version": TAG,
                     }

@@ -17,8 +17,7 @@ permissions:
 # each one's always-run cleanup removes all five local `<image>:sha-<commit>` tags
 # (`publish` tags, rescans and removes only its own family's). Two runs of one
 # commit must not overlap, whatever the build runner's capacity: the first
-# `images` to finish would remove tags the other is still scanning
-# (NERV/gitea-tools #14, Rei r1). Pull requests stay keyed by ref, so a new head
+# `images` to finish would remove tags the other is still scanning. Pull requests stay keyed by ref, so a new head
 # waits for the running one and replaces a queued one. A group holds at most one
 # queued run: a third run of the same commit cancels the queued one.
 concurrency:
@@ -52,7 +51,9 @@ jobs:
             scripts/publish_image.sh \
             scripts/publish_attestation.sh \
             scripts/assert_clean_release_source.sh \
-            scripts/hermetic_git.sh
+            scripts/hermetic_git.sh \
+            scripts/copy_to_ghcr.sh \
+            scripts/install_crane.sh
 
   images:
     # Credential-free and runs pull-request code, so it stays off the release VM:
@@ -327,6 +328,11 @@ jobs:
     # with the one-shot INATOR_RELEASE_* evidence gate once that controller exists.
     runs-on: gitea-runner-release
     timeout-minutes: 150
+    outputs:
+      # The released `<repository>:<tag>@<digest>` of each public base, for
+      # the GHCR copy (node-runtime and python-node-runtime stay Gitea-only).
+      public-python: ${{ steps.promote-python.outputs.public }}
+      public-node: ${{ steps.promote-node.outputs.public }}
     steps:
       - name: Bind the persistent release runner
         shell: bash
@@ -881,6 +887,7 @@ jobs:
           test "${actual_tag}" = "${event_tag}"
 
       - name: Promote verified Python indexes
+        id: promote-python
         if: ${{ startsWith(gitea.ref, 'refs/tags/python-') }}
         shell: bash
         env:
@@ -913,6 +920,10 @@ jobs:
           python3 scripts/verify_release_reference.py \
             --repository gitea.misaka.ai/inator3000/python-builder \
             "${builder_ref}" >/dev/null
+          printf 'public=%s %s\n' \
+            "gitea.misaka.ai/inator3000/python-runtime:${RUNTIME_TAG}@${runtime_ref##*@}" \
+            "gitea.misaka.ai/inator3000/python-builder:${BUILDER_TAG}@${builder_ref##*@}" \
+            >> "${GITHUB_OUTPUT}"
           {
             echo "## Immutable Python base images"
             echo
@@ -928,6 +939,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Promote verified Node indexes
+        id: promote-node
         if: ${{ startsWith(gitea.ref, 'refs/tags/node-') }}
         shell: bash
         env:
@@ -970,6 +982,9 @@ jobs:
           python3 scripts/verify_release_reference.py \
             --repository gitea.misaka.ai/inator3000/python-node-runtime \
             "${hybrid_ref}" >/dev/null
+          printf 'public=%s\n' \
+            "gitea.misaka.ai/inator3000/node-builder:${NODE_BUILDER_TAG}@${node_builder_ref##*@}" \
+            >> "${GITHUB_OUTPUT}"
           {
             echo "## Immutable Node base images"
             echo
@@ -1022,6 +1037,43 @@ jobs:
               *) echo "refusing unexpected runtime release root" >&2; exit 1 ;;
             esac
           fi
+
+  ghcr:
+    # After the Gitea publication: the same index digests, with their BuildKit
+    # attestations and any Cosign attachments, under the same tags at
+    # ghcr.io/inator3000/<name>. Only python-runtime, python-builder and
+    # node-builder are public. Without the XGHCR_* organisation secrets the job
+    # skips with a notice. A failed copy is repeated with ghcr-backfill.yml;
+    # it does not hold release-ready, because the Gitea release is complete.
+    name: Copy public bases to GHCR
+    if: ${{ gitea.event_name == 'push' && (startsWith(gitea.ref, 'refs/tags/python-') || startsWith(gitea.ref, 'refs/tags/node-')) }}
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Copy the released digests
+        shell: bash
+        env:
+          GHCR_USER: ${{ secrets.XGHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.XGHCR_TOKEN }}
+          SOURCE_REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          SOURCE_REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          PUBLIC_PYTHON: ${{ needs.publish.outputs.public-python }}
+          PUBLIC_NODE: ${{ needs.publish.outputs.public-node }}
+        run: |
+          set -euo pipefail
+          read -r -a references <<< "${PUBLIC_PYTHON} ${PUBLIC_NODE}"
+          test "${#references[@]}" -gt 0
+          if [ -z "${GHCR_USER}" ] || [ -z "${GHCR_TOKEN}" ]; then
+            echo "::notice::XGHCR_USER or XGHCR_TOKEN is not set; nothing copied to GHCR"
+            exit 0
+          fi
+          scripts/install_crane.sh "${RUNNER_TEMP}/crane"
+          CRANE="${RUNNER_TEMP}/crane" scripts/copy_to_ghcr.sh "${references[@]}"
 
   release-ready:
     name: release-ready
