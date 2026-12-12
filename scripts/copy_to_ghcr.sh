@@ -91,6 +91,17 @@ for reference in "${references[@]}"; do
   fi
   require_same "${repository}@${digest}" "${digest}"
 
+  # A released tag never moves on GHCR either. Only "does not exist" lets the
+  # copy create it; any other lookup failure stops before anything is written.
+  if existing="$("${crane}" digest "${target}:${tag}" 2>"${work}/lookup.err")"; then
+    if [ "${existing}" != "${digest}" ]; then
+      echo "${target}:${tag} already holds ${existing}; a released tag never moves" >&2
+      exit 1
+    fi
+  elif ! grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|404 Not Found' "${work}/lookup.err"; then
+    echo "could not look up ${target}:${tag}; nothing copied" >&2
+    exit 1
+  fi
   "${crane}" copy "${repository}@${digest}" "${target}:${tag}"
   require_same "${target}:${tag}" "${digest}"
   # Every child (the platform image and the attestation manifest) by digest.

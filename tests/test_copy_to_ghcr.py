@@ -64,6 +64,9 @@ FAKE_CRANE = textwrap.dedent(
     command = sys.argv[1:]
     with open(root / "argv.log", "a") as log:
         log.write(" ".join(command) + "\n")
+    failing = os.environ.get("FAKE_CRANE_FAILS_ON", "")
+    if failing and command[0] in ("ls", "digest") and command[1].startswith(failing):
+        sys.exit("GET https://" + command[1] + ": unexpected status code 502 Bad Gateway")
     if command[:2] == ["auth", "login"]:
         assert "--password-stdin" in command
         (root / "logins.log").open("a").write(command[2] + " " + sys.stdin.read() + "\n")
@@ -238,6 +241,16 @@ class CopyToGhcrTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("expected " + digest, result.stderr)
+
+    def test_a_released_tag_on_ghcr_never_moves(self) -> None:
+        digest, _ = self.release("python-runtime", "3.15.2-r15")
+        earlier = self.store(f"{TARGET}/inator3000/python-runtime", manifest(layers=["earlier"]), "3.15.2-r15")
+        reference = f"{SOURCE}/inator3000/python-runtime:3.15.2-r15@{digest}"
+        for env in ({}, {"FAKE_CRANE_FAILS_ON": TARGET}):
+            with self.subTest(env=env):
+                result = self.run_copy(reference, **env)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(self.target_digest("python-runtime", "3.15.2-r15"), earlier)
 
     def test_without_ghcr_credentials_nothing_is_copied(self) -> None:
         digest, _ = self.release("python-runtime", "3.15.2-r15")
