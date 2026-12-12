@@ -1,0 +1,126 @@
+name: Mirror to GitHub
+
+# Publishes exactly two kinds of ref to the public GitHub repository of the same
+# name: refs/heads/main and refs/tags/*. Nothing else leaves Gitea: no other
+# branches and no refs/pull/*. That is why this is not Gitea's built-in push
+# mirror.
+#
+# Tags follow Gitea exactly: new and moved tags are force-pushed, tags deleted on
+# Gitea are deleted on GitHub. No tag is held back for a release gate (the kits
+# hold v* tags whose commit carries .github/workflows/): this repository has no
+# GitHub workflows, so a tag on GitHub publishes nothing. The images are
+# published from Gitea by publish.yml, and its `ghcr` job copies the public
+# bases to GHCR.
+#
+# Secret: organisation Actions secret XGITHUB_MIRROR_TOKEN, a fine-grained
+# GitHub token for the inator3000 repositories with Contents: write (push) and
+# Workflows: write. An unset secret or a GitHub repository that answers 404
+# (missing, or private and not covered by the token) skips the run with a notice.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-github-${{ gitea.repository }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # actions/checkout v4.4.0
+      - name: Check out full history with tags
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Push main and tags to GitHub
+        shell: bash
+        env:
+          MIRROR_TOKEN: ${{ secrets.XGITHUB_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY##*/}"
+          github_url="https://github.com/inator3000/$repo.git"
+          github_api="https://api.github.com/repos/inator3000/$repo"
+
+          if [ -z "${MIRROR_TOKEN:-}" ]; then
+            echo "::notice::XGITHUB_MIRROR_TOKEN is not set; nothing mirrored"
+            exit 0
+          fi
+
+          answer="$(mktemp)"
+          status="$(curl -sS -o "$answer" -w '%{http_code}' --config - "$github_api" <<EOF || true
+          header = "Authorization: Bearer $MIRROR_TOKEN"
+          header = "Accept: application/vnd.github+json"
+          EOF
+          )"
+          case "$status" in
+            200) ;;
+            404)
+              echo "::notice::$github_api answers 404 (missing, or not covered by the token); nothing mirrored"
+              exit 0
+              ;;
+            *)
+              echo "::error::$github_api answered HTTP $status; nothing mirrored"
+              exit 1
+              ;;
+          esac
+          if ! python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("permissions", {}).get("push") else 1)' "$answer"; then
+            echo "::error::XGITHUB_MIRROR_TOKEN cannot push to $github_api (needs Contents: write); nothing mirrored"
+            exit 1
+          fi
+
+          # The auth header lives only in this process's environment: never in a
+          # URL, an argument list, .git/config or the log (no ::add-mask:: either:
+          # that line would itself carry it).
+          auth="$(printf 'x-access-token:%s' "$MIRROR_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+
+          # Exactly Gitea's main and tags, whatever the checkout left behind.
+          git fetch --no-tags --force --prune origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/tags/*:refs/tags/*"
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+
+          # main: a plain push; a diverged GitHub main stops the run.
+          git push --no-verify "$github_url" "refs/remotes/origin/main:refs/heads/main"
+
+          declare -A on_github=()
+          while read -r object ref; do
+            case "$ref" in *"^{}") continue ;; esac
+            on_github["${ref#refs/tags/}"]="$object"
+          done < <(git ls-remote --tags "$github_url")
+
+          refspecs=()
+          declare -A on_gitea=()
+          while read -r tag object; do
+            on_gitea["$tag"]=1
+            [ "${on_github[$tag]:-}" = "$object" ] && continue
+            refspecs+=("+refs/tags/$tag:refs/tags/$tag")
+          done < <(git for-each-ref refs/tags --format='%(refname:strip=2) %(objectname)')
+          deleted=0
+          for tag in "${!on_github[@]}"; do
+            if [ -z "${on_gitea[$tag]:-}" ]; then
+              refspecs+=(":refs/tags/$tag")
+              deleted=$((deleted + 1))
+            fi
+          done
+
+          # Tags are forced (+), so a moved tag follows Gitea.
+          if [ "${#refspecs[@]}" -gt 0 ]; then
+            git push --no-verify "$github_url" "${refspecs[@]}"
+          fi
+          echo "mirrored main $main_sha; tags: ${#on_gitea[@]} on Gitea, $((${#refspecs[@]} - deleted)) pushed, $deleted deleted"
