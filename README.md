@@ -137,7 +137,8 @@ Temporary release boundary: the `inator-release` controller is not
 provisioned yet, so the `publish` job runs on a persistent runner. Up to the r4
 Python and r3 Node revisions that was `inator-dev`, a shared host. Since
 2026-10-01 it is `gitea-runner-release`, a VM of its own that runs only
-protected-tag jobs: `publish` and the signer release. No pull-request code and no app's build, check or deploy job runs
+protected-tag jobs: `publish`, the GHCR copy after it (`ghcr`) and the signer
+release. No pull-request code and no app's build, check or deploy job runs
 there. Its runner evidence records `runner=gitea-runner-release` and
 `disposable=0` instead of one-shot lifecycle evidence, and the job removes only
 the candidate images and release-local state it created. The VM persists

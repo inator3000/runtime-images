@@ -7,6 +7,11 @@ name: GHCR backfill
 # python-builder and node-builder, and any reference whose Gitea tag no longer
 # names its digest. Without the XGHCR_* organisation secrets nothing is copied.
 #
+# It runs on a runner that also runs pull-request code, so it never sees the
+# Gitea publishing credential (REGISTRY_*): it reads the private registry with
+# XGITEA_READ_USER/XGITEA_READ_TOKEN, a token with only read:package. Without
+# them nothing is copied either.
+#
 # Left empty, `references` copies the bases the applications use today.
 
 on:
@@ -41,8 +46,8 @@ jobs:
         env:
           GHCR_USER: ${{ secrets.XGHCR_USER }}
           GHCR_TOKEN: ${{ secrets.XGHCR_TOKEN }}
-          SOURCE_REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
-          SOURCE_REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          SOURCE_REGISTRY_USER: ${{ secrets.XGITEA_READ_USER }}
+          SOURCE_REGISTRY_PASSWORD: ${{ secrets.XGITEA_READ_TOKEN }}
           REQUESTED: ${{ inputs.references }}
           DEFAULT_REFERENCES: >-
             gitea.misaka.ai/inator3000/python-runtime:3.15.2-r15@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b
@@ -54,6 +59,10 @@ jobs:
           test "${#references[@]}" -gt 0
           if [ -z "${GHCR_USER}" ] || [ -z "${GHCR_TOKEN}" ]; then
             echo "::notice::XGHCR_USER or XGHCR_TOKEN is not set; nothing copied to GHCR"
+            exit 0
+          fi
+          if [ -z "${SOURCE_REGISTRY_USER}" ] || [ -z "${SOURCE_REGISTRY_PASSWORD}" ]; then
+            echo "::notice::XGITEA_READ_USER or XGITEA_READ_TOKEN is not set; nothing copied to GHCR"
             exit 0
           fi
           scripts/install_crane.sh "${RUNNER_TEMP}/crane"

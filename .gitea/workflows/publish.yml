@@ -1043,12 +1043,14 @@ jobs:
     # attestations and any Cosign attachments, under the same tags at
     # ghcr.io/inator3000/<name>. Only python-runtime, python-builder and
     # node-builder are public. Without the XGHCR_* organisation secrets the job
-    # skips with a notice. A failed copy is repeated with ghcr-backfill.yml;
+    # skips with a notice. It reads Gitea with the publishing credential, so it
+    # runs on the release runner like `publish`, never on a runner that also
+    # runs pull-request code. A failed copy is repeated with ghcr-backfill.yml;
     # it does not hold release-ready, because the Gitea release is complete.
     name: Copy public bases to GHCR
     if: ${{ gitea.event_name == 'push' && (startsWith(gitea.ref, 'refs/tags/python-') || startsWith(gitea.ref, 'refs/tags/node-')) }}
     needs: [publish]
-    runs-on: ubuntu-latest
+    runs-on: gitea-runner-release
     timeout-minutes: 30
     steps:
       - name: Check out exact source

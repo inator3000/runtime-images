@@ -28,7 +28,7 @@
       ],
       "justification": "17 of the 18 are fixed only in tar 8.x (GHSA-343g-5v7x-x325 and GHSA-5qxq-cgm8-6j7r, published 2026-12-07, joined the first 16 on 2026-12-09 with the r15 glibc release, runtime-images#40, same package, copy, cause and expiry), which no npm release bundles (npm 12.2.3 still declares tar ^7.5.22) and which breaks npm 12 install and pack when dropped in. GHSA-ph3c-p786-j4rp is fixed in tar 7.5.24, but every tar from 7.5.22 adds GHSA-25mm-r35j-6hgm, GHSA-6wwr-g865-f46r, GHSA-72fp-85cc-g945 and GHSA-98v3-7xjr-fg83 (>= 7.5.22, < 8.0.0; seen in run 16177), so 7.5.21 is the least-exposed 7.x. npm and its tar exist only in node-builder, a build stage: no app's final image copies npm's tree out of it, node-runtime and python-node-runtime remove npm, and app image gates scan their final images without this exception.",
       "approved": "2026-12-05",
-      "approvedBy": "repository owner, 2026-12-05 12:41 UTC: npm's bundled tar in node-builder only, scoped to the package, not a count; GHSA-343g-5v7x-x325 and GHSA-5qxq-cgm8-6j7r added under it 2026-12-09 (#40, recorded in #38)",
+      "approvedBy": "repository owner, 2026-12-05 12:41 UTC, recorded in #38: npm's bundled tar in node-builder only, scoped to the package, not a count; GHSA-343g-5v7x-x325 and GHSA-5qxq-cgm8-6j7r added under it 2026-12-09 (#40, recorded in #38)",
       "expires": "2027-01-04",
       "tracking": "https://gitea.misaka.ai/inator3000/runtime-images/issues/38"
     }
