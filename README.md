@@ -13,9 +13,9 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   build stage. Packages those pins do not fix exactly, such as
   `linux-libc-dev` and the GCC runtime libraries, follow the trixie archive.
   The runtimes never get a compiler.
-- `node-builder`: Node 26.13.1 with checksum-pinned npm 12.0.2 and exact
+- `node-builder`: Node 26.15.0 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
-- `node-runtime`: Node 26.13.1, CA roots and UID/GID `10001`, with npm, npx,
+- `node-runtime`: Node 26.15.0, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
 - `python-node-runtime`: the Python runtime plus the exact Node binary and the
   shared libraries it links that the Python base lacks (`libatomic1`, from
@@ -77,16 +77,16 @@ Both Python targets also install and verify the exact Debian security build of
 `versions.json`. The shared stage upgrades all three packages atomically, so
 the runtime and builder retain identical OpenSSL userspace. The same stage
 installs the exact Debian security builds listed under `debianSecurity`
-(on the 3.15.2 base `libc6`/`libc-bin` and `zlib1g`; the base already ships
-every other Debian 13 security build) over the upstream slim image, verifies every installed version, and records the
+(on the 3.15.2 base `libc6`/`libc-bin`, `zlib1g` and `passwd`/`login.defs`) over
+the upstream slim image, verifies every installed version, and records the
 `package=version` list in the `ai.misaka.inator.debian.security-upgrades`
 label; the hybrid `python-node-runtime` inherits and re-verifies it. The Node
 targets do the same for their Debian 13 base with `node.debianSecurity`
-(`libc6`/`libc-bin`, `zlib1g`, and the base's own `libssl3t64` and
-`openssl-provider-legacy`; Node itself embeds its OpenSSL). A new fixable High/Critical finding in one of
+(`libc6`/`libc-bin`, `zlib1g`, `passwd`/`login.defs`, and the base's own
+`libssl3t64` and `openssl-provider-legacy`; Node itself embeds its OpenSSL). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.15.2-uv0.13.7-r15`) and of the security evidence, so a uv
+the builder tag (`3.15.2-uv0.13.7-r16`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 
@@ -281,16 +281,16 @@ The Python runtime also embeds read-only remediation evidence, removes
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
 The Node targets use the fleet's existing multi-architecture upstream pin,
-`node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc`,
+`node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818`,
 Debian 13 like the Python base (Node 26's default `-slim` is trixie).
-The embedded Node OpenSSL version is checked as exactly `3.5.9` at build and
+The embedded Node OpenSSL version is checked as exactly `3.5.10` at build and
 runtime verification. The upstream slim image has no system CA bundle, so the
 Node targets copy the exact hashed bundle from the manifest's digest-pinned
 Python source image without installing apt OpenSSL packages. Every Node target
 is built with maximum provenance and an SBOM, then scanned using the same
 blocking fixable High/Critical policy as the Python targets.
 
-The upstream image's npm 11.20.0 is verified before the stages diverge. Only the
+The upstream image's npm 11.21.3 is verified before the stages diverge. Only the
 builder replaces it: npm 12.0.2, `tar` 7.5.21, `ip-address` 10.3.1,
 `brace-expansion` 5.0.12 and `undici` 6.29.1 are downloaded from exact registry
 URLs with Dockerfile-level SHA-256 checksums.

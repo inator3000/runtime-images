@@ -21,13 +21,15 @@ NPM_REGISTRY = "https://registry.npmjs.org"
 # Debian packages of the Python base whose exact security builds are installed
 # on top of the upstream image: those the upstream slim image still ships at an
 # older build than Debian 13's security archive.
-DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g")
+DEBIAN_SECURITY_PACKAGES = ("libc6", "libc-bin", "zlib1g", "passwd", "login.defs")
 # The Node images use the upstream Debian 13 slim base too and get the same
 # treatment for the packages it ships behind the security archive.
 NODE_DEBIAN_SECURITY_PACKAGES = (
     "libc6",
     "libc-bin",
     "zlib1g",
+    "passwd",
+    "login.defs",
     "libssl3t64",
     "openssl-provider-legacy",
 )
