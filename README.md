@@ -40,19 +40,19 @@ Current releases:
 
 | Image | Reference |
 |---|---|
-| python-runtime | `ghcr.io/inator3000/python-runtime:3.15.2-r15@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b` |
-| python-builder | `ghcr.io/inator3000/python-builder:3.15.2-uv0.13.7-r15@sha256:1f9e6291738b1b182c2fd43429644147ebf4f8f4604296c49341956f4ec38569` |
-| node-builder | `ghcr.io/inator3000/node-builder:26.13.1-npm12.0.2-r10@sha256:951565a094b3017a00a818fc5b3f2d7dcea6f23d2114c40913e86805dfb6a36b` |
+| python-runtime | `ghcr.io/inator3000/python-runtime:3.15.2-r16@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99` |
+| python-builder | `ghcr.io/inator3000/python-builder:3.15.2-uv0.13.7-r16@sha256:3b373887ca806705a563546e6d1a665c20bffcc69bd66c5edd61ba2e60615ef6` |
+| node-builder | `ghcr.io/inator3000/node-builder:26.15.0-npm12.0.2-r14@sha256:22ae6a616e09e387886291da9ac26f0f6788c307748b65cd04cdb470da30fec6` |
 
 Always pull by digest; a tag is only a name for it. To check what you pulled:
 
 ```sh
 # The digest is the identity: Docker refuses content that does not hash to it.
-docker pull ghcr.io/inator3000/python-runtime@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b
+docker pull ghcr.io/inator3000/python-runtime@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99
 
 # Provenance and SBOM travel inside the index.
 docker buildx imagetools inspect \
-  ghcr.io/inator3000/python-runtime@sha256:bd0046975af3d1a32c0907a6882040bf3c21c134493f63d53c14dcb5a2585b7b \
+  ghcr.io/inator3000/python-runtime@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99 \
   --format '{{ json .Provenance }}'
 
 # A runtime that carries CPython backports also has a Cosign-signed OpenVEX
@@ -64,8 +64,7 @@ cosign verify-attestation --key security/cosign.pub --type openvex \
 The current releases carry no backports (`security/evidence.json` lists
 none), so they have no Cosign attestation: their digest, provenance and SBOM are
 the evidence. The `org.opencontainers.image.revision` label and the provenance
-name the source commit. From the next revision on, the
-`org.opencontainers.image.source` label names
+name the source commit; the `org.opencontainers.image.source` label names
 `https://github.com/inator3000/runtime-images`.
 
 This repository is MIT licensed (`LICENSE`). The images contain upstream
