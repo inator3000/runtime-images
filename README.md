@@ -13,9 +13,9 @@ Shared, digest-pinned Python and Node images for the inator3000 fleet:
   build stage. Packages those pins do not fix exactly, such as
   `linux-libc-dev` and the GCC runtime libraries, follow the trixie archive.
   The runtimes never get a compiler.
-- `node-builder`: Node 26.15.0 with checksum-pinned npm 12.0.2 and exact
+- `node-builder`: Node 26.15.1 with checksum-pinned npm 12.0.2 and exact
   security overrides for every frontend and Node dependency build.
-- `node-runtime`: Node 26.15.0, CA roots and UID/GID `10001`, with npm, npx,
+- `node-runtime`: Node 26.15.1, CA roots and UID/GID `10001`, with npm, npx,
   Corepack and Yarn removed.
 - `python-node-runtime`: the Python runtime plus the exact Node binary and the
   shared libraries it links that the Python base lacks (`libatomic1`, from
@@ -280,7 +280,7 @@ The Python runtime also embeds read-only remediation evidence, removes
 only the exact `uv` wheel allowed by the manifest's SHA-256.
 
 The Node targets use the fleet's existing multi-architecture upstream pin,
-`node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818`,
+`node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e`,
 Debian 13 like the Python base (Node 26's default `-slim` is trixie).
 The embedded Node OpenSSL version is checked as exactly `3.5.10` at build and
 runtime verification. The upstream slim image has no system CA bundle, so the

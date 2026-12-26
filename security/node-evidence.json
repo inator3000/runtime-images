@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "node": {
-    "version": "26.15.0",
-    "upstreamImage": "node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818",
+    "version": "26.15.1",
+    "upstreamImage": "node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e",
     "embeddedOpenSslVersion": "3.5.10",
     "caBundle": {
       "sourceImage": "python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928",
