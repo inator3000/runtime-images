@@ -40,19 +40,19 @@ Current releases:
 
 | Image | Reference |
 |---|---|
-| python-runtime | `ghcr.io/inator3000/python-runtime:3.15.2-r16@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99` |
-| python-builder | `ghcr.io/inator3000/python-builder:3.15.2-uv0.13.7-r16@sha256:3b373887ca806705a563546e6d1a665c20bffcc69bd66c5edd61ba2e60615ef6` |
-| node-builder | `ghcr.io/inator3000/node-builder:26.15.0-npm12.0.2-r14@sha256:22ae6a616e09e387886291da9ac26f0f6788c307748b65cd04cdb470da30fec6` |
+| python-runtime | `ghcr.io/inator3000/python-runtime:3.15.2-r17@sha256:8bdfd4c10f1315019177cdf6118f4978b833d107741d09df84b49aba071de6ed` |
+| python-builder | `ghcr.io/inator3000/python-builder:3.15.2-uv0.13.7-r17@sha256:3e6b7542dc66fa5d85256ca23822faf6aa2a8a96a1dab7935f205b7f4dd72d5f` |
+| node-builder | `ghcr.io/inator3000/node-builder:26.15.1-npm12.0.2-r15@sha256:1aebd8afc716ca36b663fc6d1e1d3d394f31598bdde818174d2700dcd8bc18d8` |
 
 Always pull by digest; a tag is only a name for it. To check what you pulled:
 
 ```sh
 # The digest is the identity: Docker refuses content that does not hash to it.
-docker pull ghcr.io/inator3000/python-runtime@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99
+docker pull ghcr.io/inator3000/python-runtime@sha256:8bdfd4c10f1315019177cdf6118f4978b833d107741d09df84b49aba071de6ed
 
 # Provenance and SBOM travel inside the index.
 docker buildx imagetools inspect \
-  ghcr.io/inator3000/python-runtime@sha256:6a4cb223c53f0e18b60d83aad7658cf2b171a745df3a6d426228937a69efcf99 \
+  ghcr.io/inator3000/python-runtime@sha256:8bdfd4c10f1315019177cdf6118f4978b833d107741d09df84b49aba071de6ed \
   --format '{{ json .Provenance }}'
 
 # A runtime that carries CPython backports also has a Cosign-signed OpenVEX
