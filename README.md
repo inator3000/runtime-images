@@ -85,7 +85,7 @@ targets do the same for their Debian 13 base with `node.debianSecurity`
 `libssl3t64` and `openssl-provider-legacy`; Node itself embeds its OpenSSL). A new fixable High/Critical finding in one of
 those packages is remediated by bumping its version there and cutting the next
 Python and Node revisions. The same holds for the builder's `uv`: it is part of
-the builder tag (`3.15.2-uv0.13.7-r16`) and of the security evidence, so a uv
+the builder tag (`3.15.2-uv0.13.7-r17`) and of the security evidence, so a uv
 bump is a new Python revision, and because the hybrid `python-node-runtime`
 carries that evidence hash, a new Node revision cut from the same commit.
 
