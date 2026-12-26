@@ -90,6 +90,12 @@ done
 [ "$(label "${node_builder_image}" \
   ai.misaka.inator.npm.override.undici.sha256)" = \
   "${NPM_OVERRIDE_UNDICI_SHA256}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.http-cache-semantics.version)" = \
+  "${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION}" ]
+[ "$(label "${node_builder_image}" \
+  ai.misaka.inator.npm.override.http-cache-semantics.sha256)" = \
+  "${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.node.openssl.version)" = \
   "${NODE_OPENSSL_VERSION}" ]
 [ "$(label "${node_builder_image}" ai.misaka.inator.security.evidence.sha256)" = \
@@ -163,6 +169,7 @@ docker run --rm \
   expected_evidence="${10}"
   expected_ca_bundle="${11}"
   expected_undici="${12}"
+  expected_http_cache_semantics="${13}"
   test "$(node --version)" = "v${expected_node}"
   test "${expected_upstream_npm}" != "${expected_npm}"
   test "$(npm --version)" = "${expected_npm}"
@@ -174,6 +181,7 @@ docker run --rm \
     "sigstore=${expected_sigstore}" \
     "brace-expansion=${expected_brace_expansion}" \
     "undici=${expected_undici}" \
+    "http-cache-semantics=${expected_http_cache_semantics}" \
     "picomatch=${expected_picomatch}"
   test "$(node -p '\''process.versions.openssl'\'')" = "${expected_openssl}"
   test -r /etc/ssl/certs/ca-certificates.crt
@@ -185,7 +193,8 @@ docker run --rm \
   "${NPM_BUNDLED_SIGSTORE_VERSION}" \
   "${NPM_BUNDLED_PICOMATCH_VERSION}" "${NODE_OPENSSL_VERSION}" \
   "${NODE_SECURITY_EVIDENCE_SHA256}" "${NODE_CA_BUNDLE_SHA256}" \
-  "${NPM_OVERRIDE_UNDICI_VERSION}"
+  "${NPM_OVERRIDE_UNDICI_VERSION}" \
+  "${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION}"
 
 docker run --rm --entrypoint sh "${python_node_runtime_image}" -ec '
   test "$(python --version)" = "Python $1"

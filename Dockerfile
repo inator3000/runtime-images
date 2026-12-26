@@ -296,6 +296,8 @@ ARG NPM_OVERRIDE_BRACE_EXPANSION_VERSION=5.0.12
 ARG NPM_OVERRIDE_BRACE_EXPANSION_SHA256=ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4
 ARG NPM_OVERRIDE_UNDICI_VERSION=6.29.1
 ARG NPM_OVERRIDE_UNDICI_SHA256=29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f
+ARG NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION=4.3.0
+ARG NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256=d75e1e6a11587954da5e2f0e2b5c4b397a16d28cc2f7bdf64e9027fc2fe593ee
 ARG NPM_BUNDLED_SIGSTORE_VERSION=5.0.0
 ARG NPM_BUNDLED_PICOMATCH_VERSION=4.0.5
 
@@ -317,7 +319,9 @@ LABEL org.opencontainers.image.title="inator3000 Node builder" \
       ai.misaka.inator.npm.override.brace-expansion.version="${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
       ai.misaka.inator.npm.override.brace-expansion.sha256="${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}" \
       ai.misaka.inator.npm.override.undici.version="${NPM_OVERRIDE_UNDICI_VERSION}" \
-      ai.misaka.inator.npm.override.undici.sha256="${NPM_OVERRIDE_UNDICI_SHA256}"
+      ai.misaka.inator.npm.override.undici.sha256="${NPM_OVERRIDE_UNDICI_SHA256}" \
+      ai.misaka.inator.npm.override.http-cache-semantics.version="${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION}" \
+      ai.misaka.inator.npm.override.http-cache-semantics.sha256="${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256}"
 
 ADD --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1 \
     https://registry.npmjs.org/npm/-/npm-12.0.2.tgz \
@@ -334,6 +338,9 @@ ADD --checksum=sha256:ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e
 ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f \
     https://registry.npmjs.org/undici/-/undici-6.29.1.tgz \
     /tmp/undici-6.29.1.tgz
+ADD --checksum=sha256:d75e1e6a11587954da5e2f0e2b5c4b397a16d28cc2f7bdf64e9027fc2fe593ee \
+    https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.3.0.tgz \
+    /tmp/http-cache-semantics-4.3.0.tgz
 COPY --link=true scripts/verify_npm_toolchain.mjs /tmp/verify_npm_toolchain.mjs
 
 RUN set -eu; \
@@ -348,6 +355,8 @@ RUN set -eu; \
       "${NPM_OVERRIDE_BRACE_EXPANSION_SHA256}"; \
     test "$(sha256sum /tmp/undici-6.29.1.tgz | awk '{ print $1 }')" = \
       "${NPM_OVERRIDE_UNDICI_SHA256}"; \
+    test "$(sha256sum /tmp/http-cache-semantics-4.3.0.tgz | awk '{ print $1 }')" = \
+      "${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256}"; \
     npm_root=/usr/local/lib/node_modules/npm; \
     rm -rf "${npm_root}"; \
     mkdir -p "${npm_root}"; \
@@ -373,12 +382,18 @@ RUN set -eu; \
     tar --extract --gzip --file /tmp/undici-6.29.1.tgz \
       --directory "${npm_root}/node_modules/undici" \
       --strip-components=1 --no-same-owner; \
+    rm -rf "${npm_root}/node_modules/http-cache-semantics"; \
+    mkdir -p "${npm_root}/node_modules/http-cache-semantics"; \
+    tar --extract --gzip --file /tmp/http-cache-semantics-4.3.0.tgz \
+      --directory "${npm_root}/node_modules/http-cache-semantics" \
+      --strip-components=1 --no-same-owner; \
     node /tmp/verify_npm_toolchain.mjs "${npm_root}" \
       "npm=${NPM_VERSION}" \
       "tar=${NPM_OVERRIDE_TAR_VERSION}" \
       "ip-address=${NPM_OVERRIDE_IP_ADDRESS_VERSION}" \
       "brace-expansion=${NPM_OVERRIDE_BRACE_EXPANSION_VERSION}" \
       "undici=${NPM_OVERRIDE_UNDICI_VERSION}" \
+      "http-cache-semantics=${NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION}" \
       "sigstore=${NPM_BUNDLED_SIGSTORE_VERSION}" \
       "picomatch=${NPM_BUNDLED_PICOMATCH_VERSION}"; \
     rm -f \
@@ -387,6 +402,7 @@ RUN set -eu; \
       /tmp/ip-address-10.3.1.tgz \
       /tmp/brace-expansion-5.0.12.tgz \
       /tmp/undici-6.29.1.tgz \
+      /tmp/http-cache-semantics-4.3.0.tgz \
       /tmp/verify_npm_toolchain.mjs; \
     test "$(node --version)" = "v${NODE_VERSION}"; \
     test "$(npm --version)" = "${NPM_VERSION}"

@@ -70,6 +70,11 @@
           "version": "6.29.1",
           "artifact": "https://registry.npmjs.org/undici/-/undici-6.29.1.tgz",
           "sha256": "29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f"
+        },
+        "http-cache-semantics": {
+          "version": "4.3.0",
+          "artifact": "https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.3.0.tgz",
+          "sha256": "d75e1e6a11587954da5e2f0e2b5c4b397a16d28cc2f7bdf64e9027fc2fe593ee"
         }
       },
       "verifiedBundledDependencies": {

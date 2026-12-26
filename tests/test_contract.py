@@ -46,6 +46,7 @@ class RuntimeImageContractTests(unittest.TestCase):
             "NPM_OVERRIDE_IP_ADDRESS_SHA256",
             "NPM_OVERRIDE_BRACE_EXPANSION_SHA256",
             "NPM_OVERRIDE_UNDICI_SHA256",
+            "NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256",
         ):
             with self.subTest(name=name):
                 self.assertIn(resolved[name], dockerfile)

@@ -59,7 +59,7 @@ def _security_upgrades(
 
 def _upgrade_list(upgrades: dict[str, str]) -> str:
     return ",".join(f"{package}={version}" for package, version in upgrades.items())
-NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion", "undici")
+NPM_OVERRIDES = ("tar", "ip-address", "brace-expansion", "undici", "http-cache-semantics")
 NPM_VERIFIED_BUNDLED = ("sigstore", "picomatch")
 PYPI_FILES = "https://files.pythonhosted.org/packages/"
 GITEA_AGENT_KIT_FILES = (
@@ -193,7 +193,7 @@ def load() -> dict[str, object]:
     if not isinstance(overrides, dict) or set(overrides) != set(NPM_OVERRIDES):
         raise SystemExit(
             "node.builder.overrides must define exactly tar, ip-address, "
-            "brace-expansion and undici"
+            "brace-expansion, undici and http-cache-semantics"
         )
     for package in NPM_OVERRIDES:
         _validate_npm_artifact(package, overrides[package])
@@ -349,10 +349,12 @@ def values(document: dict[str, object]) -> dict[str, str]:
     ip_address_override = overrides["ip-address"]
     brace_expansion_override = overrides["brace-expansion"]
     undici_override = overrides["undici"]
+    http_cache_semantics_override = overrides["http-cache-semantics"]
     assert isinstance(tar_override, dict)
     assert isinstance(ip_address_override, dict)
     assert isinstance(brace_expansion_override, dict)
     assert isinstance(undici_override, dict)
+    assert isinstance(http_cache_semantics_override, dict)
     npm_version = str(npm["version"])
     node_revision = str(node["revision"])
     agent_kit = signer["agentKit"]
@@ -437,6 +439,15 @@ def values(document: dict[str, object]) -> dict[str, str]:
         "NPM_OVERRIDE_UNDICI_VERSION": str(undici_override["version"]),
         "NPM_OVERRIDE_UNDICI_ARTIFACT": str(undici_override["artifact"]),
         "NPM_OVERRIDE_UNDICI_SHA256": str(undici_override["sha256"]),
+        "NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_VERSION": str(
+            http_cache_semantics_override["version"]
+        ),
+        "NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_ARTIFACT": str(
+            http_cache_semantics_override["artifact"]
+        ),
+        "NPM_OVERRIDE_HTTP_CACHE_SEMANTICS_SHA256": str(
+            http_cache_semantics_override["sha256"]
+        ),
         "NPM_BUNDLED_SIGSTORE_VERSION": str(bundled["sigstore"]),
         "NPM_BUNDLED_PICOMATCH_VERSION": str(bundled["picomatch"]),
         "NODE_OPENSSL_VERSION": str(node["opensslVersion"]),
